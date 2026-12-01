@@ -11,7 +11,7 @@ This project follows the [Contributor Covenant Code of Conduct](./CODE_OF_CONDUC
 ### Prerequisites
 
 - Node.js 24 (see `.nvmrc`)
-- pnpm 11.17.0 (the version in `package.json#packageManager`)
+- pnpm 12.25.1 (the version in `package.json#packageManager`)
 
 ### Setup
 
