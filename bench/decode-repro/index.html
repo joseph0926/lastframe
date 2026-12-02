@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>lastframe overlay decode repro</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #111;
+        color: #ddd;
+        font: 13px system-ui;
+      }
+      #root {
+        position: fixed;
+        inset: 0;
+        overflow: auto;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(5, 180px);
+        grid-auto-rows: 180px;
+        gap: 6px;
+        padding: 8px;
+      }
+      .cell {
+        background: #222;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .cell img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      #status {
+        position: fixed;
+        right: 8px;
+        bottom: 8px;
+        z-index: 2147483647;
+        background: #000;
+        padding: 4px 8px;
+      }
+    </style>
+    <script>
+      // Conditions. "overlay" mirrors lastframe 0.1.0 mountOverlay(): a fixed host with
+      // contain:strict, an open shadow root, captured CSS, inert wrappers, and the
+      // captured grid HTML (same <img loading=lazy decoding=async src>) set by innerHTML.
+      const CONDITIONS = [
+        'none-decode',
+        'overlay-decode',
+        'placeholder-decode',
+        'none-load',
+        'overlay-load',
+      ];
+      const ROUNDS = 7; // round 0 is warmup
+      const LIST_AT_MS = 1300; // the app's list arrives this long after the page starts
+      const ROWS = 11; // viewport plus the virtualized grid's overscan
+      const COLUMNS = 5;
+
+      const params = new URLSearchParams(location.search);
+      // The batch id goes into image URLs inside HTML strings, so only a number from the URL is kept.
+      const batchFromUrl = Number(params.get('batch'));
+      const batchIsValid = Number.isSafeInteger(batchFromUrl) && batchFromUrl > 0;
+      const batch = String(batchIsValid ? batchFromUrl : Date.now());
+      const seq = Number(params.get('seq') ?? 0);
+      const round = Math.floor(seq / CONDITIONS.length);
+      const condition = CONDITIONS[(seq + round) % CONDITIONS.length];
+      const token = `${batch}-${seq}`;
+      const startedAt = performance.now();
+
+      // Main-thread probe: a 10 ms interval records how late each tick runs, separately from rendering (rAF).
+      const taskLates = [];
+      let lastTick = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        taskLates.push([lastTick, now - lastTick - 10]);
+        lastTick = now;
+      }, 10);
+      const gaps = [];
+      let lastFrame = null;
+      (function tick(now) {
+        if (lastFrame !== null) gaps.push([lastFrame, now - lastFrame]);
+        lastFrame = now;
+        requestAnimationFrame(tick);
+      })(performance.now());
+
+      function gridHTML(withImages) {
+        let html = '<div class="grid">';
+        for (let i = 0; i < ROWS * COLUMNS; i++) {
+          const name = `p-${String(i + 1).padStart(2, '0')}.jpg`;
+          html += withImages
+            ? `<div class="cell"><img src="/img/${name}?t=${token}" alt="" loading="lazy" decoding="async" draggable="false"></div>`
+            : '<div class="cell"></div>';
+        }
+        return html + '</div>';
+      }
+
+      function mountOverlay(withImages) {
+        const host = document.createElement('div');
+        host.id = 'lastframe-overlay';
+        host.setAttribute('aria-hidden', 'true');
+        host.style.cssText =
+          'position:fixed;inset:0;z-index:2147483646;pointer-events:auto;cursor:progress;contain:strict;overflow:hidden;';
+        const shadow = host.attachShadow({ mode: 'open' });
+        const captured = document.createElement('style');
+        captured.textContent = document
+          .querySelector('style')
+          .textContent.replace(/html, body/, '[data-lf-html], [data-lf-body]');
+        shadow.appendChild(captured);
+        const base = document.createElement('style');
+        base.textContent =
+          '[data-lf-html]{position:absolute!important;inset:0!important;overflow:hidden!important;display:block!important}[data-lf-body]{display:block!important;min-height:100%!important}';
+        shadow.appendChild(base);
+        const htmlShell = document.createElement('div');
+        htmlShell.setAttribute('data-lf-html', '');
+        const bodyShell = document.createElement('div');
+        bodyShell.setAttribute('data-lf-body', '');
+        // lastframe sanitizes through DOMParser, then assigns innerHTML on a live-document element.
+        const parsed = new DOMParser().parseFromString(
+          `<div id="root">${gridHTML(withImages)}</div>`,
+          'text/html',
+        );
+        bodyShell.innerHTML = parsed.body.innerHTML;
+        htmlShell.setAttribute('inert', '');
+        htmlShell.setAttribute('data-lastframe-frame', '');
+        htmlShell.appendChild(bodyShell);
+        shadow.appendChild(htmlShell);
+        document.body.appendChild(host);
+        return host;
+      }
+
+      const inViewport = (el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.width > 0 &&
+          r.height > 0 &&
+          r.bottom > 0 &&
+          r.right > 0 &&
+          r.top < innerHeight &&
+          r.left < innerWidth
+        );
+      };
+      const loaded = (img) => img.complete && img.naturalWidth > 0;
+      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const waitLoad = (img) =>
+        loaded(img)
+          ? Promise.resolve()
+          : new Promise((resolve) => {
+              img.addEventListener('load', resolve, { once: true });
+              img.addEventListener('error', resolve, { once: true });
+            });
+
+      async function run() {
+        const status = document.getElementById('status');
+        if (seq >= ROUNDS * CONDITIONS.length) {
+          status.textContent = 'done';
+          await fetch('/result', { method: 'POST', body: JSON.stringify({ done: true, batch }) });
+          return;
+        }
+        status.textContent = `${seq + 1}/${ROUNDS * CONDITIONS.length} ${condition}`;
+        const result = {
+          batch,
+          seq,
+          round,
+          condition,
+          ua: navigator.userAgent,
+          viewport: [innerWidth, innerHeight],
+        };
+
+        let overlay = null;
+        let overlayImages = [];
+        if (condition.startsWith('overlay') || condition.startsWith('placeholder')) {
+          overlay = mountOverlay(!condition.startsWith('placeholder'));
+          result.overlayMountedMs = performance.now() - startedAt;
+          overlayImages = [...overlay.shadowRoot.querySelectorAll('img')];
+          const visibleOverlay = overlayImages.filter(inViewport);
+          result.overlayVisible = visibleOverlay.length;
+          Promise.all(visibleOverlay.map(waitLoad)).then(() => {
+            result.overlayVisibleLoadedMs = performance.now() - startedAt;
+          });
+        }
+
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, LIST_AT_MS - (performance.now() - startedAt))),
+        );
+        if (overlay) {
+          result.overlayLoadedAtInsert = overlayImages.filter(loaded).length;
+          result.overlayOffscreenLoadedAtInsert = overlayImages.filter(
+            (img) => !inViewport(img) && loaded(img),
+          ).length;
+          result.overlayTotal = overlayImages.length;
+        }
+
+        const root = document.getElementById('root');
+        const insertAt = performance.now();
+        root.innerHTML = gridHTML(true);
+        result.insertMs = insertAt - startedAt;
+
+        await nextFrame();
+        const visible = [...root.querySelectorAll('img')].filter(inViewport);
+        result.visible = visible.length;
+        const collectAt = performance.now();
+        if (condition.endsWith('decode')) {
+          const each = await Promise.all(
+            visible.map((img) =>
+              img
+                .decode()
+                .catch(() => undefined)
+                .then(() => performance.now() - collectAt),
+            ),
+          );
+          result.decodeEachMs = each.map(Math.round);
+        } else {
+          await Promise.all(visible.map(waitLoad));
+          await nextFrame();
+          await nextFrame();
+        }
+        const doneAt = performance.now();
+        result.waitMs = doneAt - collectAt;
+        result.listToReadyMs = doneAt - insertAt;
+        overlay?.remove();
+        await nextFrame();
+        result.removedFrameMs = performance.now() - doneAt;
+
+        const maxGap = (from, to) =>
+          Math.max(0, ...gaps.filter(([at]) => at >= from && at < to).map(([, gap]) => gap));
+        result.maxFrameGapBeforeInsertMs = maxGap(startedAt, insertAt);
+        result.maxFrameGapDuringWaitMs = maxGap(insertAt, doneAt);
+        const maxLate = (from, to) =>
+          Math.max(0, ...taskLates.filter(([at]) => at >= from && at < to).map(([, late]) => late));
+        result.maxTaskLateBeforeInsertMs = maxLate(startedAt, insertAt);
+        result.maxTaskLateDuringWaitMs = maxLate(insertAt, doneAt);
+        for (const key of Object.keys(result)) {
+          if (typeof result[key] === 'number') result[key] = Math.round(result[key]);
+        }
+
+        await fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        location.replace(`/?batch=${batch}&seq=${seq + 1}`);
+      }
+
+      addEventListener('DOMContentLoaded', run);
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="status"></div>
+  </body>
+</html>
