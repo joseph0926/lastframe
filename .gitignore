@@ -11,6 +11,8 @@ out/
 /build/
 .cache/
 *.tsbuildinfo
+# Screenshots of failed browser tests
+.vitest-attachments/
 
 # Frameworks
 .next/

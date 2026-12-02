@@ -27,6 +27,9 @@ jobs:
       - name: Audit dependencies
         run: pnpm audit --audit-level=high
 
+      - name: Install Chromium for browser tests
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
       - name: Run repository verification
         run: pnpm run verify
 
