@@ -60,7 +60,10 @@
       const COLUMNS = 5;
 
       const params = new URLSearchParams(location.search);
-      const batch = params.get('batch') ?? String(Date.now());
+      // The batch id goes into image URLs inside HTML strings, so only a number from the URL is kept.
+      const batchFromUrl = Number(params.get('batch'));
+      const batchIsValid = Number.isSafeInteger(batchFromUrl) && batchFromUrl > 0;
+      const batch = String(batchIsValid ? batchFromUrl : Date.now());
       const seq = Number(params.get('seq') ?? 0);
       const round = Math.floor(seq / CONDITIONS.length);
       const condition = CONDITIONS[(seq + round) % CONDITIONS.length];
