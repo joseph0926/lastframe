@@ -29,6 +29,7 @@ describe('policy parsing', () => {
       maxBytes: DEFAULTS.maxBytes,
       maxFrames: DEFAULTS.maxFrames,
       styles: true,
+      images: 'copy',
       timeout: DEFAULTS.timeout,
       version: null,
       root: '#root',
@@ -58,6 +59,7 @@ describe('policy parsing', () => {
     [{ routes: [{ path: '/', mask: [1] }] }, '`mask` for /'],
     [{ routes: ['/'], exclude: '.toast' }, '`exclude`'],
     [{ routes: ['/'], styles: 'no' }, '`styles`'],
+    [{ routes: ['/'], images: 'inline' }, '`images`'],
     [{ routes: ['/'], version: 3 }, '`version`'],
     [{ routes: ['/'], root: ' ' }, '`root`'],
   ])('rejects %j at build time', (input, message) => {

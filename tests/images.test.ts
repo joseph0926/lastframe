@@ -1,0 +1,333 @@
+import { describe, expect, it, vi } from 'vitest';
+import { boot } from '../src/boot';
+import { capture } from '../src/capture';
+import { PLACEHOLDER_SRC } from '../src/images';
+import type { LastframePolicy } from '../src/policy';
+import { overlayShadow, readAllFrames, reload, startLiveApp } from './helpers';
+
+/**
+ * jsdom has no layout, no image decoding, and no canvas, so each test states where
+ * its images are and how large they are, and the canvas below stands in for the
+ * browser's: it refuses to read pixels drawn from a `tainted` source.
+ */
+interface ImageSetup {
+  top?: number;
+  left?: number;
+  width?: number;
+  height?: number;
+  natural?: [number, number];
+  complete?: boolean;
+}
+
+function layOut(selector: string, setup: ImageSetup): HTMLImageElement {
+  const image = document.querySelector<HTMLImageElement>(selector)!;
+  const { top = 0, left = 0, width = 100, height = 75 } = setup;
+  const [naturalWidth, naturalHeight] = setup.natural ?? [400, 300];
+  const complete = setup.complete ?? true;
+  const rect = { top, left, width, height, right: left + width, bottom: top + height };
+  image.getBoundingClientRect = () => ({ ...rect, x: left, y: top, toJSON: () => rect });
+  Object.defineProperty(image, 'complete', { value: complete });
+  Object.defineProperty(image, 'naturalWidth', { value: complete ? naturalWidth : 0 });
+  Object.defineProperty(image, 'naturalHeight', { value: complete ? naturalHeight : 0 });
+  return image;
+}
+
+interface CanvasSetup {
+  tainted?: string[];
+  transparent?: string[];
+}
+
+function fakeCanvas({ tainted = [], transparent = [] }: CanvasSetup = {}) {
+  const drawn: Array<{ src: string; width: number; height: number }> = [];
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => {
+    let source = '';
+    return {
+      drawImage(image: HTMLImageElement, _x: number, _y: number, width: number, height: number) {
+        source = image.getAttribute('src') ?? '';
+        drawn.push({ src: source, width, height });
+      },
+      getImageData(_x: number, _y: number, width: number, height: number) {
+        if (tainted.includes(source)) {
+          throw new DOMException('The canvas has been tainted', 'SecurityError');
+        }
+        const data = new Uint8ClampedArray(width * height * 4).fill(255);
+        if (transparent.includes(source)) data[3] = 0;
+        return { data };
+      },
+    };
+  }) as never);
+  // Four base64 characters per pixel keeps sizes easy to reason about in budget tests.
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (
+    this: HTMLCanvasElement,
+    type = 'image/png',
+  ) {
+    return `data:${type};base64,${'A'.repeat(4 * this.width * this.height)}`;
+  });
+  return drawn;
+}
+
+async function storedHTML(): Promise<string> {
+  const [frame] = await readAllFrames();
+  return frame.html;
+}
+
+function storedImage(html: string, selector: string): HTMLImageElement {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return doc.querySelector<HTMLImageElement>(selector)!;
+}
+
+async function captureWith(
+  policy: LastframePolicy,
+  html: string,
+  setups: Record<string, ImageSetup>,
+) {
+  await startLiveApp(policy, html);
+  for (const [selector, setup] of Object.entries(setups)) layOut(selector, setup);
+  return capture();
+}
+
+describe('image copies', () => {
+  it('stores a readable image as a copy sized to how it was displayed', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg" alt="Lake">', {
+      '.photo': { width: 100, height: 75, natural: [4000, 3000] },
+    });
+
+    const [frame] = await readAllFrames();
+    const image = storedImage(frame.html, '.photo');
+    expect(drawn).toEqual([{ src: '/photo.jpg', width: 100, height: 75 }]);
+    expect(image.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,A+$/);
+    expect(image.getAttribute('alt')).toBe('Lake');
+    expect(frame.imageCopies).toBe(1);
+  });
+
+  it('keeps the aspect ratio and covers the displayed box when the image is cropped', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith({ routes: ['/'] }, '<img class="cover" src="/wide.jpg">', {
+      '.cover': { width: 100, height: 100, natural: [400, 200] },
+    });
+
+    expect(drawn).toEqual([{ src: '/wide.jpg', width: 200, height: 100 }]);
+  });
+
+  it('never makes a copy larger than the original', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith({ routes: ['/'] }, '<img class="icon" src="/icon.jpg">', {
+      '.icon': { width: 200, height: 200, natural: [32, 32] },
+    });
+
+    expect(drawn).toEqual([{ src: '/icon.jpg', width: 32, height: 32 }]);
+  });
+
+  it('keeps the URL of an image whose pixels the page cannot read, and copies the rest', async () => {
+    fakeCanvas({ tainted: ['https://cdn.example/avatar.jpg'] });
+
+    await captureWith(
+      { routes: ['/'] },
+      '<img class="avatar" src="https://cdn.example/avatar.jpg" srcset="https://cdn.example/avatar@2x.jpg 2x">' +
+        '<img class="logo" src="/logo.jpg">',
+      { '.avatar': {}, '.logo': { left: 120 } },
+    );
+
+    const [frame] = await readAllFrames();
+    const avatar = storedImage(frame.html, '.avatar');
+    expect(avatar.getAttribute('src')).toBe('https://cdn.example/avatar.jpg');
+    expect(avatar.getAttribute('srcset')).toBe('https://cdn.example/avatar@2x.jpg 2x');
+    expect(storedImage(frame.html, '.logo').getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(frame.imageCopies).toBe(1);
+  });
+
+  it('keeps the URL of an image that has not loaded', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith({ routes: ['/'] }, '<img class="late" src="/late.jpg">', {
+      '.late': { complete: false },
+    });
+
+    expect(drawn).toEqual([]);
+    expect(storedImage(await storedHTML(), '.late').getAttribute('src')).toBe('/late.jpg');
+  });
+
+  it('stores images with transparent pixels as PNG', async () => {
+    fakeCanvas({ transparent: ['/badge.png'] });
+
+    await captureWith({ routes: ['/'] }, '<img class="badge" src="/badge.png">', { '.badge': {} });
+
+    expect(storedImage(await storedHTML(), '.badge').getAttribute('src')).toMatch(
+      /^data:image\/png;base64,/,
+    );
+  });
+
+  it('drops srcset, sizes, and <picture> sources so the copy is what gets shown', async () => {
+    fakeCanvas();
+
+    await captureWith(
+      { routes: ['/'] },
+      '<picture><source srcset="/hero.avif" type="image/avif">' +
+        '<img class="hero" src="/hero.jpg" srcset="/hero-2x.jpg 2x" sizes="100px"></picture>',
+      { '.hero': {} },
+    );
+
+    const html = await storedHTML();
+    const hero = storedImage(html, '.hero');
+    expect(html).not.toContain('<source');
+    expect(hero.hasAttribute('srcset')).toBe(false);
+    expect(hero.hasAttribute('sizes')).toBe(false);
+  });
+
+  it('never copies masked images', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith({ routes: ['/'], mask: true }, '<img class="face" src="/face.jpg">', {
+      '.face': {},
+    });
+
+    expect(drawn).toEqual([]);
+    expect(await storedHTML()).not.toContain('face.jpg');
+  });
+
+  it('reuses the copy on the next capture instead of encoding again', async () => {
+    const drawn = fakeCanvas();
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
+
+    await capture();
+
+    expect(drawn).toHaveLength(1);
+  });
+
+  it('paints the copy on the next visit', async () => {
+    fakeCanvas();
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
+    await reload();
+
+    await boot({ routes: ['/'] });
+
+    const painted = overlayShadow()?.querySelector('.photo');
+    expect(painted?.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,/);
+  });
+});
+
+describe('image budget', () => {
+  // A 100x75 copy is 30 000 base64 characters with the fake canvas.
+  const twoPhotos = '<img class="first" src="/1.jpg"><img class="second" src="/2.jpg">';
+  const layout = { '.first': {}, '.second': { left: 120 } };
+
+  it('copies images in document order while they fit in maxBytes, and keeps URLs for the rest', async () => {
+    fakeCanvas();
+
+    const captured = await captureWith({ routes: ['/'], maxBytes: 45_000 }, twoPhotos, layout);
+
+    const html = await storedHTML();
+    expect(captured?.bytes).toBeLessThanOrEqual(45_000);
+    expect(storedImage(html, '.first').getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(storedImage(html, '.second').getAttribute('src')).toBe('/2.jpg');
+  });
+
+  it('still stores the frame with URLs when no copy fits', async () => {
+    fakeCanvas();
+
+    const captured = await captureWith({ routes: ['/'], maxBytes: 20_000 }, twoPhotos, layout);
+
+    const [frame] = await readAllFrames();
+    expect(captured).not.toBeNull();
+    expect(frame.imageCopies).toBe(0);
+    expect(frame.html).toContain('src="/1.jpg"');
+  });
+});
+
+describe('images outside the frame', () => {
+  it('replaces them with an empty placeholder that keeps their size', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith(
+      { routes: ['/'] },
+      '<img class="below" src="/below.jpg" srcset="/below-2x.jpg 2x" loading="lazy" style="border-radius: 4px">',
+      { '.below': { top: 2000, width: 120, height: 90 } },
+    );
+
+    const below = storedImage(await storedHTML(), '.below');
+    expect(drawn).toEqual([]);
+    expect(below.getAttribute('src')).toBe(PLACEHOLDER_SRC);
+    expect(below.hasAttribute('srcset')).toBe(false);
+    expect(below.getAttribute('width')).toBe('120');
+    expect(below.getAttribute('height')).toBe('90');
+    expect(below.getAttribute('style')).toBe('border-radius: 4px;aspect-ratio:120 / 90');
+  });
+
+  it('keeps width and height attributes the app set', async () => {
+    fakeCanvas();
+
+    await captureWith(
+      { routes: ['/'] },
+      '<img class="below" src="/b.jpg" width="40" height="30">',
+      {
+        '.below': { top: 2000, width: 120, height: 90 },
+      },
+    );
+
+    const below = storedImage(await storedHTML(), '.below');
+    expect(below.getAttribute('width')).toBe('40');
+    expect(below.getAttribute('height')).toBe('30');
+  });
+
+  it('judges position as the frame paints it: unscrolled, from the top', async () => {
+    fakeCanvas();
+    await startLiveApp(
+      { routes: ['/'] },
+      '<div class="list"><img class="scrolled-past" src="/top.jpg"><img class="in-view" src="/deep.jpg"></div>',
+    );
+    // The list is scrolled by 600 px, so the live viewport shows the second image,
+    // while the frame, painted unscrolled, shows the first.
+    const list = document.querySelector('.list')!;
+    Object.defineProperty(list, 'scrollTop', { value: 600 });
+    layOut('.scrolled-past', { top: -400 });
+    layOut('.in-view', { top: 300 });
+
+    await capture();
+
+    const html = await storedHTML();
+    expect(storedImage(html, '.scrolled-past').getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(storedImage(html, '.in-view').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+  });
+
+  it('treats a zero-size image as outside the frame', async () => {
+    fakeCanvas();
+
+    await captureWith({ routes: ['/'] }, '<img class="hidden" src="/h.jpg">', {
+      '.hidden': { width: 0, height: 0 },
+    });
+
+    expect(storedImage(await storedHTML(), '.hidden').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+  });
+});
+
+describe("images: 'url'", () => {
+  it('stores URLs only, but still empties images outside the frame', async () => {
+    const drawn = fakeCanvas();
+
+    await captureWith(
+      { routes: ['/'], images: 'url' },
+      '<img class="shown" src="/shown.jpg"><img class="below" src="/below.jpg">',
+      { '.shown': {}, '.below': { top: 2000 } },
+    );
+
+    const [frame] = await readAllFrames();
+    expect(drawn).toEqual([]);
+    expect(frame.imageCopies).toBe(0);
+    expect(storedImage(frame.html, '.shown').getAttribute('src')).toBe('/shown.jpg');
+    expect(storedImage(frame.html, '.below').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+  });
+
+  it('does not paint a frame that holds copies once the policy switches to URLs', async () => {
+    fakeCanvas();
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
+    await reload();
+
+    await boot({ routes: ['/'], images: 'url' });
+
+    expect(overlayShadow()).toBeNull();
+  });
+});

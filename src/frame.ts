@@ -19,6 +19,8 @@ export interface Frame {
   shell: { html: FrameShellNode; body: FrameShellNode };
   styles: FrameStyle[];
   fonts: string[];
+  /** Images stored as copies in `html`. Missing in frames from 0.1.0. */
+  imageCopies?: number;
   capturedAt: number;
 }
 
@@ -74,6 +76,7 @@ export function isFrameShape(value: unknown): value is Frame {
     typeof value.mask === 'string' &&
     typeof value.html === 'string' &&
     typeof value.capturedAt === 'number' &&
+    (value.imageCopies === undefined || typeof value.imageCopies === 'number') &&
     Array.isArray(value.styles) &&
     Array.isArray(value.fonts) &&
     isRecord(shell) &&
@@ -96,5 +99,6 @@ export function isFrameUsable(value: unknown, check: FrameCheck): value is Frame
     return false;
   }
   if (!policy.styles && (value.styles.length > 0 || value.fonts.length > 0)) return false;
+  if (policy.images === 'url' && (value.imageCopies ?? 0) > 0) return false;
   return frameBytes(value) <= policy.maxBytes;
 }
