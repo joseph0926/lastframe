@@ -8,6 +8,9 @@
 /** `true` masks the whole page; a selector list masks only the matching elements. */
 export type MaskOption = boolean | readonly string[];
 
+/** `'copy'` stores readable images as small copies; `'url'` stores only their URLs. */
+export type ImageMode = 'copy' | 'url';
+
 export interface RouteRule {
   /** Pathname pattern. `:param` matches one segment and a trailing `*` matches the rest. */
   path: string;
@@ -24,12 +27,21 @@ export interface LastframePolicy {
   exclude?: readonly string[];
   /** Frames older than this are discarded. Default: 7 days. */
   ttl?: number;
-  /** Frames larger than this many UTF-8 bytes are not stored. Default: 1 MiB. */
+  /**
+   * Frames larger than this many UTF-8 bytes are not stored. Image copies only use
+   * the room the rest of the frame leaves. Default: 1 MiB.
+   */
   maxBytes?: number;
   /** Only the most recently captured frames are kept. Default: 50. */
   maxFrames?: number;
   /** Store the page's CSS with each frame. Default: `true`. */
   styles?: boolean;
+  /**
+   * `'copy'` stores each image the page can read as a small copy at its displayed
+   * size, so the frame does not load the original again; an image it cannot read
+   * keeps its URL. `'url'` stores only URLs. Default: `'copy'`.
+   */
+  images?: ImageMode;
   /** The frame is removed this long after it was painted even without `ready()`. Default: 10 s. */
   timeout?: number;
   /** Frames captured under a different version are discarded. Set it to your release id. */
@@ -51,6 +63,7 @@ export interface ResolvedPolicy {
   maxBytes: number;
   maxFrames: number;
   styles: boolean;
+  images: ImageMode;
   timeout: number;
   version: string | null;
   root: string;
@@ -125,6 +138,9 @@ function parsePolicy(input: unknown): ParseResult {
   const styles = candidate.styles ?? true;
   if (typeof styles !== 'boolean') return invalid('`styles` must be a boolean');
 
+  const images = candidate.images ?? 'copy';
+  if (images !== 'copy' && images !== 'url') return invalid("`images` must be 'copy' or 'url'");
+
   const version = candidate.version ?? null;
   if (version !== null && typeof version !== 'string') return invalid('`version` must be a string');
 
@@ -140,6 +156,7 @@ function parsePolicy(input: unknown): ParseResult {
       maxBytes,
       maxFrames,
       styles,
+      images,
       timeout,
       version,
       root: root.trim(),

@@ -131,9 +131,10 @@ All options go to the Vite plugin (or `renderBootScript`). They are validated at
 | `version`   | none      | Frames captured under another version are discarded. Set it to your release id to drop frames after a deploy.     |
 | `ttl`       | 7 days    | Maximum age of a frame, in milliseconds.                                                                          |
 | `timeout`   | 10 000    | The frame is removed this many milliseconds after it was painted, even without `ready()`.                         |
-| `maxBytes`  | 1 MiB     | Frames larger than this are not stored.                                                                           |
+| `maxBytes`  | 1 MiB     | Frames larger than this are not stored. Image copies only fill the room the rest of the frame leaves.             |
 | `maxFrames` | 50        | Only the newest frames are kept.                                                                                  |
 | `styles`    | `true`    | Store CSS with the frame. Turn off if your stylesheets can contain user data.                                     |
+| `images`    | `'copy'`  | `'copy'` stores readable images as small copies; `'url'` stores only their URLs. See [Images](#images).           |
 | `root`      | `'#root'` | The element your app renders into.                                                                                |
 | `inline`    | `false`   | Vite only. Inline the boot script instead of emitting a hashed file. Needs a CSP hash or `nonce`.                 |
 | `nonce`     | none      | Vite only. CSP nonce for the script tag.                                                                          |
@@ -146,6 +147,14 @@ lastframe({
   routes: ['/', { path: '/billing', mask: true }, { path: '/inbox', mask: ['.message-body'] }],
 });
 ```
+
+### Images
+
+With `images: 'copy'`, each `<img>` in the frame is stored as a small JPEG copy (PNG when it has transparent pixels) at the size it was displayed, drawn from the image already on screen. Painting the frame then loads nothing over the network and decodes small images instead of the originals, and it keeps working when the original URL expires or is not reachable yet.
+
+- An image the page cannot read keeps its URL, as with `images: 'url'`. That is a cross-origin image served without CORS, or loaded without the `crossorigin` attribute. So is an image that had not finished loading.
+- Copies only use the room the rest of the frame leaves under `maxBytes`, in document order. Images that do not fit keep their URLs.
+- The frame is painted from the top of the page, unscrolled. Images it would not show are stored as empty placeholders of the same size in both modes, so they are not requested.
 
 ## Privacy and safety
 
@@ -170,6 +179,7 @@ A frame is a copy of what was on screen. Decide what is allowed to be copied.
 
 - **Version frames** with `version` so a deploy never replays an old UI.
 - The overlay is sanitized on restore: scripts, frames, event handlers, links, form targets, and executable URLs are removed. It is marked `inert` and `aria-hidden`, and it swallows pointer events.
+- With `images: 'copy'`, the pixels of unmasked images are stored in the frame and kept until the frame expires (`ttl`) or is deleted. Use `images: 'url'` to store only URLs; frames that already hold copies are then discarded.
 - IndexedDB is not encrypted. Treat frames like anything else in same-origin storage.
 - Frames are a cache. When several tabs show the same route, the tab that captures last wins, and a failed write only means the next visit starts cold.
 

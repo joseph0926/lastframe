@@ -1,6 +1,7 @@
 import { getChannel } from './channel';
 import { collectStyles } from './css';
 import { currentRoute, frameBytes, frameKey, type Frame, type FrameShellNode } from './frame';
+import { copyImages, pairImages, prepareImages, type ImageCandidate } from './images';
 import { debug, warn } from './log';
 import { applyMask, measureMedia, needsMediaSizes, removeExcluded, type MediaSize } from './mask';
 import { matchRoute, maskSignature } from './policy';
@@ -99,11 +100,20 @@ function resolveRoot(selector: string): Element | null {
   }
 }
 
-function serializeRoot(root: Element, mask: boolean | string[], exclude: string[]): string {
+/**
+ * Returns the clone to store, with images outside the frame's visible area already
+ * replaced, and the images that may still be stored as copies.
+ */
+function prepareRoot(
+  root: Element,
+  mask: boolean | string[],
+  exclude: string[],
+): { clone: Element; images: ImageCandidate[] } {
   const clone = root.cloneNode(true) as Element;
   const sizes = needsMediaSizes(clone, mask)
     ? measureMedia(root, clone)
     : new Map<Element, MediaSize>();
+  const imagePairs = pairImages(root, clone);
   removeExcluded(clone, exclude);
   applyMask(clone, mask, sizes);
   clone.querySelectorAll('input[type="password" i]').forEach((input) => {
@@ -114,7 +124,7 @@ function serializeRoot(root: Element, mask: boolean | string[], exclude: string[
       if (isEventHandlerAttribute(attribute.name)) element.removeAttribute(attribute.name);
     }
   }
-  return clone.outerHTML;
+  return { clone, images: prepareImages(clone, imagePairs) };
 }
 
 /**
@@ -142,26 +152,38 @@ export async function capture(): Promise<CapturedFrame | null> {
 
   const scope = readScope();
   let frame: Frame;
+  let bytes: number;
   try {
     const { styles, fonts } = policy.styles ? collectStyles() : { styles: [], fonts: [] };
+    const { clone, images } = prepareRoot(root, rule.mask, policy.exclude);
     frame = {
       key: frameKey(scope, route),
       route,
       scope,
       version: policy.version,
       mask: maskSignature(rule.mask),
-      html: serializeRoot(root, rule.mask, policy.exclude),
+      html: clone.outerHTML,
       shell: readShell(),
       styles,
       fonts,
+      imageCopies: 0,
       capturedAt: Date.now(),
     };
+    bytes = frameBytes(frame);
+    if (policy.images === 'copy' && images.length > 0) {
+      // Copies get the room the rest of the frame leaves under maxBytes.
+      const copied = copyImages(images, policy.maxBytes - bytes);
+      if (copied > 0) {
+        frame.html = clone.outerHTML;
+        frame.imageCopies = copied;
+        bytes = frameBytes(frame);
+      }
+    }
   } catch (error) {
     warn(`Failed to serialize ${route}`, error);
     return null;
   }
 
-  const bytes = frameBytes(frame);
   if (bytes > policy.maxBytes) {
     warn(`Frame for ${route} is ${bytes} bytes, over maxBytes (${policy.maxBytes}); skipped`);
     return null;
@@ -175,7 +197,8 @@ export async function capture(): Promise<CapturedFrame | null> {
   }
 
   const captured: CapturedFrame = { route, capturedAt: frame.capturedAt, bytes };
-  debug(`Captured ${route} (${(bytes / 1024).toFixed(1)} KiB)`);
+  const copies = frame.imageCopies ? `, ${frame.imageCopies} image copies` : '';
+  debug(`Captured ${route} (${(bytes / 1024).toFixed(1)} KiB${copies})`);
   listeners.forEach((listener) => listener(captured));
   return captured;
 }

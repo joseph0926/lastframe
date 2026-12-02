@@ -19,15 +19,18 @@ This project follows the [Contributor Covenant Code of Conduct](./CODE_OF_CONDUC
 git clone https://github.com/<your-username>/lastframe.git
 cd lastframe
 pnpm install
+pnpm exec playwright install --only-shell chromium
 git switch -c feat/your-change
 ```
+
+The browser tests in `tests/browser/` run in headless Chromium through Playwright.
 
 ## Repository layout
 
 | Path      | What it is                                                                                                       |
 | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | `src/`    | The `lastframe` package. Entries: core, `react/`, `vite/`, `build/`.                                             |
-| `tests/`  | Vitest tests in jsdom, with `fake-indexeddb`.                                                                    |
+| `tests/`  | Vitest tests in jsdom, with `fake-indexeddb`. `tests/browser/` runs in headless Chromium for canvas and layout.  |
 | `demo/`   | The live demo. Not a separate package: it runs on the root's dependencies and imports the built package by name. |
 | `docs/`   | The Korean README, the migration guide, and the FirstTx changelog.                                               |
 | `assets/` | Images used by the README.                                                                                       |
