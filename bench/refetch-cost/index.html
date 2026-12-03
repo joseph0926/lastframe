@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>refetch cost</title>
+    <style>
+      body {
+        margin: 0;
+        font:
+          13px system-ui,
+          sans-serif;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(5, 200px);
+        gap: 6px;
+        padding: 6px;
+      }
+      #grid img {
+        display: block;
+        width: 200px;
+        height: 150px;
+        object-fit: cover;
+      }
+      #status {
+        position: fixed;
+        right: 8px;
+        bottom: 8px;
+        padding: 4px 8px;
+        background: #000;
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="grid"></div>
+    <div id="status"></div>
+    <script type="module">
+      const IMAGE_ORIGIN = `${location.protocol}//${location.hostname}:8766`;
+      const IMAGE_COUNT = 25;
+      const ROUNDS = 8; // round 0 is a warmup
+      const JPEG_QUALITY = 0.8;
+      const SETTLE_MS = 500;
+      const TAIL_MS = 300;
+
+      // `direct`: the app put `crossorigin` on its <img>, so the copy is drawn from the image on
+      // screen, as Lastframe 0.2.0 does. The others leave the <img> without the attribute and
+      // request the image again in CORS mode to draw the copy.
+      const CONDITIONS = [
+        { name: 'direct', copy: copyFromShown, cache: 'none' },
+        { name: 'image-none', copy: copyFromImage, cache: 'none' },
+        { name: 'image-max-age', copy: copyFromImage, cache: 'max-age' },
+        { name: 'bitmap-none', copy: copyFromBitmap, cache: 'none' },
+        { name: 'bitmap-max-age', copy: copyFromBitmap, cache: 'max-age' },
+      ];
+
+      const params = new URLSearchParams(location.search);
+      const index = Number(params.get('i') ?? 0);
+      const batch = params.get('batch') ?? String(Date.now());
+      const status = document.getElementById('status');
+
+      function encode(source, width, height) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        context.drawImage(source, 0, 0, width, height);
+        // Lastframe reads the pixels to choose JPEG or PNG, so the copy pays for this too.
+        context.getImageData(0, 0, width, height);
+        return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+      }
+
+      async function copyFromShown(shown, size) {
+        return encode(shown, size.width, size.height);
+      }
+
+      async function copyFromImage(shown, size) {
+        const image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.src = shown.currentSrc;
+        await image.decode();
+        return encode(image, size.width, size.height);
+      }
+
+      async function copyFromBitmap(shown, size) {
+        const response = await fetch(shown.currentSrc, { mode: 'cors', credentials: 'omit' });
+        const bitmap = await createImageBitmap(await response.blob(), {
+          resizeWidth: size.width,
+          resizeHeight: size.height,
+          resizeQuality: 'medium',
+        });
+        try {
+          return encode(bitmap, size.width, size.height);
+        } finally {
+          bitmap.close();
+        }
+      }
+
+      /** The copy size Lastframe picks: one image pixel per CSS pixel, never above the original. */
+      function copySize(image) {
+        const rect = image.getBoundingClientRect();
+        const scale = Math.min(
+          1,
+          Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight),
+        );
+        return {
+          width: Math.max(1, Math.round(image.naturalWidth * scale)),
+          height: Math.max(1, Math.round(image.naturalHeight * scale)),
+        };
+      }
+
+      /** Measures how late a 10 ms interval and animation frames run while it is on. */
+      function startProbe() {
+        const probe = { maxLateMs: 0, lateOver50: 0, maxFrameGapMs: 0, longTasks: [] };
+        let expected = performance.now() + 10;
+        const interval = setInterval(() => {
+          const now = performance.now();
+          const late = now - expected;
+          probe.maxLateMs = Math.max(probe.maxLateMs, late);
+          if (late > 50) probe.lateOver50 += 1;
+          expected = now + 10;
+        }, 10);
+        let lastFrame = performance.now();
+        let frame = requestAnimationFrame(function tick(now) {
+          probe.maxFrameGapMs = Math.max(probe.maxFrameGapMs, now - lastFrame);
+          lastFrame = now;
+          frame = requestAnimationFrame(tick);
+        });
+        let observer = null;
+        if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+          observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) probe.longTasks.push(entry.duration);
+          });
+          observer.observe({ type: 'longtask' });
+        }
+        return () => {
+          clearInterval(interval);
+          cancelAnimationFrame(frame);
+          observer?.disconnect();
+          return probe;
+        };
+      }
+
+      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const round1 = (value) => Math.round(value * 10) / 10;
+
+      function median(values) {
+        const sorted = [...values].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      }
+
+      async function run() {
+        const total = ROUNDS * CONDITIONS.length;
+        if (index >= total) {
+          status.textContent = 'done';
+          await fetch('/result', { method: 'POST', body: JSON.stringify({ batch, done: true }) });
+          return;
+        }
+        const round = Math.floor(index / CONDITIONS.length);
+        // Rotate the order each round so no condition always runs right after the same one.
+        const condition = CONDITIONS[(index + round) % CONDITIONS.length];
+        const token = `${batch}-${index}`;
+        status.textContent = `${index + 1}/${total} ${condition.name}`;
+
+        const grid = document.getElementById('grid');
+        const images = [];
+        for (let n = 1; n <= IMAGE_COUNT; n += 1) {
+          const image = document.createElement('img');
+          if (condition.copy === copyFromShown) image.crossOrigin = 'anonymous';
+          image.decoding = 'async';
+          image.alt = '';
+          image.src = `${IMAGE_ORIGIN}/p-${String(n).padStart(2, '0')}.jpg?run=${token}&cache=${condition.cache}`;
+          grid.append(image);
+          images.push(image);
+        }
+        await Promise.all(images.map((image) => image.decode()));
+        await nextFrame();
+        await nextFrame();
+        await sleep(SETTLE_MS);
+
+        const stopProbe = startProbe();
+        const perImageMs = [];
+        let copies = 0;
+        let failures = 0;
+        let copyBytes = 0;
+        const started = performance.now();
+        for (const image of images) {
+          const imageStarted = performance.now();
+          try {
+            const src = await condition.copy(image, copySize(image));
+            copies += 1;
+            copyBytes += src.length;
+          } catch {
+            failures += 1;
+          }
+          perImageMs.push(performance.now() - imageStarted);
+        }
+        const copyMs = performance.now() - started;
+        await sleep(TAIL_MS);
+        const probe = stopProbe();
+
+        const { count } = await (await fetch(`/requests?run=${token}`)).json();
+        const result = {
+          batch,
+          index,
+          round,
+          condition: condition.name,
+          ua: navigator.userAgent,
+          viewport: [innerWidth, innerHeight],
+          copies,
+          failures,
+          copyBytes,
+          copyMs: round1(copyMs),
+          perImageMedianMs: round1(median(perImageMs)),
+          perImageMaxMs: round1(Math.max(...perImageMs)),
+          maxTaskLateMs: round1(probe.maxLateMs),
+          taskLateOver50: probe.lateOver50,
+          maxFrameGapMs: round1(probe.maxFrameGapMs),
+          longTaskCount: probe.longTasks.length,
+          longTaskTotalMs: round1(probe.longTasks.reduce((sum, ms) => sum + ms, 0)),
+          longTaskMaxMs: round1(Math.max(0, ...probe.longTasks)),
+          // Image requests the server saw beyond the first load of the grid.
+          refetchRequests: count - IMAGE_COUNT,
+        };
+        await fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+        location.replace(`/?i=${index + 1}&batch=${batch}`);
+      }
+
+      run().catch((error) => {
+        status.textContent = `error: ${error}`;
+        fetch('/result', {
+          method: 'POST',
+          body: JSON.stringify({ batch, index, error: String(error) }),
+        });
+      });
+    </script>
+  </body>
+</html>
