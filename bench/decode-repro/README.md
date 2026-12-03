@@ -92,3 +92,13 @@ and 9 runs. The cause on the WKWebView or `asset://` side was not identified.
 
 The same runs found a second issue: the frame can request thumbnails before the app has opened
 access to the photo folder, and then shows broken images.
+
+## Follow-up with image copies, 2026-12-03
+
+With 0.2.0 the gallery stored its thumbnails as small copies only after the `<img>` elements got
+`crossorigin="anonymous"`. Without it the page (`tauri://localhost`) could not read the pixels of
+`asset://localhost` images, so every thumbnail kept its URL. Tauri's asset protocol already sends
+`Access-Control-Allow-Origin`. With copies, the frame showed the photo grid at a median of 633 ms,
+the time from the list arriving to the frame being removed fell from 1183 ms to 950 ms, and the
+app became interactive at 2512 ms against 2577 ms without Lastframe (7 runs each). No run showed
+broken images, since the frame no longer requests the thumbnails.
