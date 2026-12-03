@@ -1,6 +1,7 @@
 # AGENTS.md
 
 - CLAUDE.md는 `@AGENTS.md` 한줄만 유지한다.
+- 남은 일의 상태는 `docs/todo.md`가 소유한다. 할 일을 등록하거나 진행하거나 끝내면 그 문서를 함께 고친다.
 - 저장소 루트가 배포 패키지 `lastframe`이고, `demo/`는 별도 package.json 없이 루트 의존성으로 도는 데모다. Vite가 자기 참조로 `dist/`를 읽는다.
 - pnpm workspace(`packages`)를 다시 두지 않는다. workspace가 있으면 Changesets가 루트 패키지를 찾지 못해 릴리스가 실패한다.
 - 변경의 완료 검증은 `pnpm verify`다. PR CI는 여기에 `pnpm audit --audit-level=high`와 데모 빌드를 더해 실행한다.
