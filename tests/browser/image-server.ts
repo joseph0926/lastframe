@@ -55,5 +55,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   project.provide('imageOrigin', `http://127.0.0.1:${port}`);
-  return () => new Promise<void>((resolve) => server.close(() => resolve()));
+  return () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      // close() waits for every request still in flight, and Vitest awaits this
+      // teardown with no time limit, so one connection left open by the browser
+      // would keep `vitest run` from exiting.
+      server.closeAllConnections();
+    });
 }
