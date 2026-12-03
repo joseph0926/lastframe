@@ -17,6 +17,9 @@ jobs:
   verify:
     name: Verify
     runs-on: ubuntu-latest
+    # A normal run takes about a minute. Without a limit, a test process that never
+    # exits holds the job for GitHub's six-hour default.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
