@@ -31,14 +31,15 @@ createServer(async (req, res) => {
   }
   if (url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(await readFile(path.join(root, 'index.html')));
+    const page = await readFile(path.join(root, 'index.html'), 'utf8');
+    res.end(page.replace('data-image-port=""', `data-image-port="${images.address().port}"`));
     return;
   }
   res.writeHead(404).end();
 }).listen(Number(pagePort), '127.0.0.1', () => console.log(`page http://127.0.0.1:${pagePort}/`));
 
 // A different port makes the images cross-origin to the page.
-createServer(async (req, res) => {
+const images = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const name = path.basename(url.pathname);
   if (!/^p-\d{2}\.jpg$/.test(name)) return res.writeHead(404).end();

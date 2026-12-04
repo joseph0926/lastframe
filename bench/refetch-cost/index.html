@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-image-port="">
   <head>
     <meta charset="utf-8" />
     <title>refetch cost</title>
@@ -36,7 +36,7 @@
     <div id="grid"></div>
     <div id="status"></div>
     <script type="module">
-      const IMAGE_ORIGIN = `${location.protocol}//${location.hostname}:8766`;
+      const IMAGE_ORIGIN = `${location.protocol}//${location.hostname}:${document.documentElement.dataset.imagePort}`;
       const IMAGE_COUNT = 25;
       const ROUNDS = 8; // round 0 is a warmup
       const JPEG_QUALITY = 0.8;
