@@ -1,3 +1,5 @@
+import { clearImageCopies } from './images';
+
 const SCOPE_KEY = 'lastframe:scope';
 
 /**
@@ -20,6 +22,7 @@ export function readScope(): string | null {
  * Pass `null` on sign-out. Use an opaque value: it is stored in localStorage.
  */
 export function setScope(scope: string | null): void {
+  if (scope !== readScope()) clearImageCopies();
   try {
     if (scope) window.localStorage.setItem(SCOPE_KEY, scope);
     else window.localStorage.removeItem(SCOPE_KEY);

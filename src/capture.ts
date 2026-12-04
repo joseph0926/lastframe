@@ -114,7 +114,7 @@ function prepareRoot(
     ? measureMedia(root, clone)
     : new Map<Element, MediaSize>();
   const imagePairs = pairImages(root, clone);
-  removeExcluded(clone, exclude);
+  const layoutMayShift = removeExcluded(clone, exclude);
   applyMask(clone, mask, sizes);
   clone.querySelectorAll('input[type="password" i]').forEach((input) => {
     input.removeAttribute('value');
@@ -124,7 +124,7 @@ function prepareRoot(
       if (isEventHandlerAttribute(attribute.name)) element.removeAttribute(attribute.name);
     }
   }
-  return { clone, images: prepareImages(clone, imagePairs) };
+  return { clone, images: prepareImages(clone, imagePairs, layoutMayShift) };
 }
 
 /**
@@ -170,12 +170,13 @@ export async function capture(): Promise<CapturedFrame | null> {
       capturedAt: Date.now(),
     };
     bytes = frameBytes(frame);
-    if (policy.images === 'copy' && images.length > 0) {
+    if (policy.images === 'copy' && bytes < policy.maxBytes && images.length > 0) {
       // Copies get the room the rest of the frame leaves under maxBytes.
-      const copied = copyImages(images, policy.maxBytes - bytes);
+      const copied = copyImages(images, policy.maxBytes - bytes, scope);
       if (copied > 0) {
         frame.html = clone.outerHTML;
         frame.imageCopies = copied;
+        frame.imageCopyFormat = 1;
         bytes = frameBytes(frame);
       }
     }

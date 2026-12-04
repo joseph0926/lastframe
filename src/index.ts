@@ -1,3 +1,4 @@
+import { clearImageCopies } from './images';
 import { getChannel, type LastframeStatus } from './channel';
 import { openDB, clearFrameStore } from './storage';
 
@@ -21,6 +22,7 @@ export function getStatus(): LastframeStatus {
  * `setScope(null)`, so the next visitor never sees the previous user's screen.
  */
 export async function clearFrames(): Promise<void> {
+  clearImageCopies();
   const db = await openDB();
   try {
     await clearFrameStore(db);

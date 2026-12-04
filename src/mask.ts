@@ -155,10 +155,15 @@ export function needsMediaSizes(clone: Element, mask: boolean | string[]): boole
   return clone.querySelector(`[${MASK_ATTRIBUTE}]`) !== null;
 }
 
-export function removeExcluded(clone: Element, selectors: string[]): void {
+export function removeExcluded(clone: Element, selectors: string[]): boolean {
+  let removed = false;
   for (const selector of [`[${EXCLUDE_ATTRIBUTE}]`, ...selectors]) {
     try {
-      clone.querySelectorAll(selector).forEach((element) => element.remove());
+      clone.querySelectorAll(selector).forEach((element) => {
+        element.remove();
+        removed = true;
+      });
     } catch {}
   }
+  return removed;
 }

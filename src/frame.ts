@@ -21,6 +21,8 @@ export interface Frame {
   fonts: string[];
   /** Images stored as copies in `html`. Missing in frames from 0.1.0. */
   imageCopies?: number;
+  /** Format 1 retains the original candidates. Older copies cannot fall back. */
+  imageCopyFormat?: 1;
   capturedAt: number;
 }
 
@@ -99,6 +101,7 @@ export function isFrameUsable(value: unknown, check: FrameCheck): value is Frame
     return false;
   }
   if (!policy.styles && (value.styles.length > 0 || value.fonts.length > 0)) return false;
-  if (policy.images === 'url' && (value.imageCopies ?? 0) > 0) return false;
+  if ((value.imageCopies ?? 0) > 0 && (policy.images === 'url' || value.imageCopyFormat !== 1))
+    return false;
   return frameBytes(value) <= policy.maxBytes;
 }

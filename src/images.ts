@@ -1,3 +1,5 @@
+import { COPY_ATTRIBUTE } from './image-copy';
+
 /**
  * Images in a frame are stored as small copies when the page can read their
  * pixels, so painting a frame does not request and decode the originals again.
@@ -14,9 +16,6 @@ export const PLACEHOLDER_SRC =
 
 const JPEG_QUALITY = 0.8;
 const COPY_SRC = /^data:image\/(?:png|jpeg);base64,/;
-/** Covers a ` src=""` the copy may add to an image that had only `srcset`. */
-const SRC_ATTRIBUTE_ALLOWANCE = 16;
-
 /** An image inside the frame's visible area that has loaded, so it may be copied. */
 export interface ImageCandidate {
   live: HTMLImageElement;
@@ -29,12 +28,22 @@ export interface ImageCandidate {
 interface Offset {
   x: number;
   y: number;
+  sticky?: boolean;
 }
 
 const NO_OFFSET: Offset = { x: 0, y: 0 };
 
 /** Reused across captures, so a capture on `pagehide` mostly skips encoding. */
-const copies = new WeakMap<HTMLImageElement, { key: string; src: string | null }>();
+let cacheScope: string | null = null;
+let copies = new WeakMap<HTMLImageElement, { key: string; src: string | null }>();
+
+export function clearImageCopies(): void {
+  copies = new WeakMap();
+}
+
+function forgetLoadedImage(this: HTMLImageElement): void {
+  copies.delete(this);
+}
 
 /**
  * Must run before the clone is changed. Both trees have the same structure, so
@@ -59,26 +68,55 @@ function scrolledBy(element: Element, cache: Map<Element, Offset>): Offset {
     const above = scrolledBy(parent, cache);
     const x = above.x + parent.scrollLeft;
     const y = above.y + parent.scrollTop;
-    // A fixed element stays put while its ancestors scroll.
-    if ((x !== 0 || y !== 0) && getComputedStyle(element).position !== 'fixed') {
-      offset = { x, y };
+    if (x !== 0 || y !== 0 || above.sticky) {
+      const position = getComputedStyle(element).position;
+      // Scrolling can pin a sticky element at either edge of its container.
+      // Its live rectangle no longer tells us where it was at scroll position zero.
+      if (position !== 'fixed') offset = { x, y, sticky: position === 'sticky' || above.sticky };
     }
   }
   cache.set(element, offset);
   return offset;
 }
 
-function isInFrame(element: Element, rect: DOMRect, cache: Map<Element, Offset>): boolean {
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const { x, y } = scrolledBy(element, cache);
-  const top = rect.top + y;
-  const left = rect.left + x;
-  return (
-    top < window.innerHeight &&
-    top + rect.height > 0 &&
-    left < window.innerWidth &&
-    left + rect.width > 0
-  );
+interface Bounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function clipBounds(
+  element: Element | null,
+  viewport: Bounds,
+  offsets: Map<Element, Offset>,
+  cache: Map<Element, Bounds>,
+): Bounds {
+  if (!element || element === document.documentElement) return viewport;
+  const cached = cache.get(element);
+  if (cached) return cached;
+  const style = getComputedStyle(element);
+  const parent =
+    style.position === 'fixed' || style.position === 'absolute'
+      ? viewport
+      : clipBounds(element.parentElement, viewport, offsets, cache);
+  const clipsX = ['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowX);
+  const clipsY = ['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowY);
+  let bounds = parent;
+  if (style.display !== 'inline' && (clipsX || clipsY)) {
+    const rect = element.getBoundingClientRect();
+    const offset = scrolledBy(element, offsets);
+    const top = rect.top + offset.y;
+    const left = rect.left + offset.x;
+    bounds = {
+      left: clipsX ? Math.max(left, parent.left) : parent.left,
+      right: clipsX ? Math.min(left + rect.width, parent.right) : parent.right,
+      top: clipsY ? Math.max(top, parent.top) : parent.top,
+      bottom: clipsY ? Math.min(top + rect.height, parent.bottom) : parent.bottom,
+    };
+  }
+  cache.set(element, bounds);
+  return bounds;
 }
 
 function layoutSize(live: HTMLImageElement, rect: DOMRect): { width: number; height: number } {
@@ -91,16 +129,6 @@ function layoutSize(live: HTMLImageElement, rect: DOMRect): { width: number; hei
   };
 }
 
-function setSource(image: HTMLImageElement, src: string): void {
-  image.setAttribute('src', src);
-  image.removeAttribute('srcset');
-  image.removeAttribute('sizes');
-  const parent = image.parentElement;
-  if (parent?.tagName === 'PICTURE') {
-    parent.querySelectorAll(':scope > source').forEach((source) => source.remove());
-  }
-}
-
 /**
  * The placeholder has no size of its own, so the clone carries the displayed one:
  * attributes for an image sized by its content, and an aspect ratio for one with
@@ -108,7 +136,12 @@ function setSource(image: HTMLImageElement, src: string): void {
  */
 function replaceWithPlaceholder(image: HTMLImageElement, live: HTMLImageElement): void {
   const rect = live.getBoundingClientRect();
-  setSource(image, PLACEHOLDER_SRC);
+  image.setAttribute('srcset', PLACEHOLDER_SRC + ' 1x');
+  if (image.parentElement?.tagName === 'PICTURE') {
+    image.parentElement
+      .querySelectorAll(':scope > source')
+      .forEach((source) => source.removeAttribute('srcset'));
+  }
   const { width, height } = layoutSize(live, rect);
   if (width <= 0 || height <= 0) return;
   if (!image.hasAttribute('width') && !image.hasAttribute('height')) {
@@ -131,14 +164,32 @@ function isLoaded(image: HTMLImageElement): boolean {
 export function prepareImages(
   clone: Element,
   pairs: Map<Element, HTMLImageElement>,
+  layoutMayShift: boolean,
 ): ImageCandidate[] {
   const offsets = new Map<Element, Offset>();
+  const clips = new Map<Element, Bounds>();
+  const viewport = { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight };
   const candidates: ImageCandidate[] = [];
   for (const image of Array.from(clone.querySelectorAll('img'))) {
+    image.removeAttribute(COPY_ATTRIBUTE);
     const live = pairs.get(image);
     if (!live) continue;
     const rect = live.getBoundingClientRect();
-    if (!isInFrame(live, rect, offsets)) {
+    const offset = scrolledBy(live, offsets);
+    // Out-of-flow elements can escape an ancestor's clipping box.
+    const position = getComputedStyle(live).position;
+    const bounds =
+      position === 'fixed' || position === 'absolute'
+        ? viewport
+        : clipBounds(live.parentElement, viewport, offsets, clips);
+    const top = rect.top + offset.y;
+    const left = rect.left + offset.x;
+    const outside =
+      top >= bounds.bottom ||
+      top + rect.height <= bounds.top ||
+      left >= bounds.right ||
+      left + rect.width <= bounds.left;
+    if (rect.width <= 0 || rect.height <= 0 || (!layoutMayShift && !offset.sticky && outside)) {
       replaceWithPlaceholder(image, live);
     } else if (isLoaded(live)) {
       candidates.push({ live, clone: image, width: rect.width, height: rect.height });
@@ -187,6 +238,9 @@ function readCopy(candidate: ImageCandidate): string | null {
   const cached = copies.get(live);
   if (cached?.key === key) return cached.src;
   const src = encode(live, copyWidth, copyHeight);
+  // The same element can load fresh pixels from the same URL.
+  live.addEventListener('load', forgetLoadedImage);
+  live.addEventListener('error', forgetLoadedImage);
   copies.set(live, { key, src });
   return src;
 }
@@ -196,16 +250,27 @@ function readCopy(candidate: ImageCandidate): string | null {
  * A candidate that cannot be read, or does not fit, keeps its URL. Returns the
  * number of copies.
  */
-export function copyImages(candidates: ImageCandidate[], budget: number): number {
+export function copyImages(
+  candidates: ImageCandidate[],
+  budget: number,
+  scope: string | null,
+): number {
+  if (cacheScope !== scope) {
+    clearImageCopies();
+    cacheScope = scope;
+  }
+  // Include the space, equals sign and two JSON-escaped quotes in frameBytes.
+  const overhead = COPY_ATTRIBUTE.length + 6;
   let remaining = budget;
   let copied = 0;
   for (const candidate of candidates) {
+    if (remaining <= overhead) break;
     const src = readCopy(candidate);
     if (!src) continue;
-    const cost = src.length + SRC_ATTRIBUTE_ALLOWANCE;
+    const cost = src.length + overhead;
     if (cost > remaining) continue;
     remaining -= cost;
-    setSource(candidate.clone, src);
+    candidate.clone.setAttribute(COPY_ATTRIBUTE, src);
     copied += 1;
   }
   return copied;
