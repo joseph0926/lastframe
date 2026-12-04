@@ -87,11 +87,13 @@ describe('image copies in a real browser', () => {
     );
     await imagesLoaded();
     await capture();
+    // End the live visit before editing its stored frame so idle capture cannot replace it.
+    await reload();
     const [frame] = await readAllFrames();
+    expect(frame.imageCopies).toBe(1);
     const doc = new DOMParser().parseFromString(frame.html, 'text/html');
     doc.querySelector('img')!.setAttribute(COPY_ATTRIBUTE, 'data:image/jpeg;base64,AAAA');
     await putRawFrame({ ...frame, html: doc.body.innerHTML });
-    await reload();
     await boot({ routes: ['/'] });
     const image = overlayShadow()!.querySelector('img')!;
     await expect.poll(() => image.complete && image.naturalWidth).toBe(400);
