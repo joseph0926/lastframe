@@ -24,7 +24,7 @@ conditions x 7 rounds, round 0 is a warmup) and posts each run to `results.jsonl
 node summarize.mjs results.jsonl
 ```
 
-`generate-images.sh` needs `ffmpeg`. Each run adds a fresh query to the image URLs, so no run
+`generate-images.sh` needs `ffmpeg`. The summary shows accepted and excluded runs per condition. A run with a failed visible image or an empty visible grid is excluded. Older result files have no failure counts. Each run adds a fresh query to the image URLs, so no run
 reuses another run's cached image.
 
 ## Timeline of one run

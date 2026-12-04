@@ -145,11 +145,11 @@
       const loaded = (img) => img.complete && img.naturalWidth > 0;
       const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
       const waitLoad = (img) =>
-        loaded(img)
-          ? Promise.resolve()
+        img.complete
+          ? Promise.resolve(loaded(img))
           : new Promise((resolve) => {
-              img.addEventListener('load', resolve, { once: true });
-              img.addEventListener('error', resolve, { once: true });
+              img.addEventListener('load', () => resolve(true), { once: true });
+              img.addEventListener('error', () => resolve(false), { once: true });
             });
 
       async function run() {
@@ -169,6 +169,7 @@
           viewport: [innerWidth, innerHeight],
         };
 
+        result.failedImages = 0;
         let overlay = null;
         let overlayImages = [];
         if (condition.startsWith('overlay') || condition.startsWith('placeholder')) {
@@ -177,8 +178,10 @@
           overlayImages = [...overlay.shadowRoot.querySelectorAll('img')];
           const visibleOverlay = overlayImages.filter(inViewport);
           result.overlayVisible = visibleOverlay.length;
-          Promise.all(visibleOverlay.map(waitLoad)).then(() => {
-            result.overlayVisibleLoadedMs = performance.now() - startedAt;
+          Promise.all(visibleOverlay.map(waitLoad)).then((outcomes) => {
+            result.failedImages += outcomes.filter((ok) => !ok).length;
+            if (outcomes.every(Boolean))
+              result.overlayVisibleLoadedMs = performance.now() - startedAt;
           });
         }
 
@@ -207,13 +210,16 @@
             visible.map((img) =>
               img
                 .decode()
-                .catch(() => undefined)
+                .catch(() => {
+                  result.failedImages += 1;
+                })
                 .then(() => performance.now() - collectAt),
             ),
           );
           result.decodeEachMs = each.map(Math.round);
         } else {
-          await Promise.all(visible.map(waitLoad));
+          const outcomes = await Promise.all(visible.map(waitLoad));
+          result.failedImages += outcomes.filter((ok) => !ok).length;
           await nextFrame();
           await nextFrame();
         }
