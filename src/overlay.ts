@@ -1,3 +1,4 @@
+import { applyStoredImageCopies } from './image-copy';
 import { BODY_MARK, HTML_MARK } from './css';
 import type { Frame, FrameShellNode } from './frame';
 import { MASK_MEDIA_MARK, MASK_TEXT_MARK } from './mask';
@@ -72,7 +73,10 @@ export function mountOverlay(frame: Frame): boolean {
 
   const htmlShell = createShellElement(frame.shell.html, HTML_MARK);
   const bodyShell = createShellElement(frame.shell.body, BODY_MARK);
-  bodyShell.innerHTML = sanitizeFrameHTML(frame.html);
+  const content = document.createElement('template');
+  content.innerHTML = sanitizeFrameHTML(frame.html);
+  if (frame.imageCopies) applyStoredImageCopies(content.content);
+  bodyShell.appendChild(content.content);
   htmlShell.setAttribute('inert', '');
   htmlShell.setAttribute(FRAME_ATTRIBUTE, '');
   htmlShell.appendChild(bodyShell);

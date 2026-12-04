@@ -1,8 +1,9 @@
 import { describe, expect, inject, it } from 'vitest';
 import { boot } from '../../src/boot';
 import { capture } from '../../src/capture';
+import { COPY_ATTRIBUTE } from '../../src/image-copy';
 import { PLACEHOLDER_SRC } from '../../src/images';
-import { overlayShadow, readAllFrames, reload, startLiveApp } from '../helpers';
+import { overlayShadow, putRawFrame, readAllFrames, reload, startLiveApp } from '../helpers';
 
 const origin = inject('imageOrigin');
 let requestId = 0;
@@ -50,7 +51,7 @@ describe('image copies in a real browser', () => {
     await capture();
 
     const [frame] = await readAllFrames();
-    const copy = storedImage(frame.html, '.cors').getAttribute('src')!;
+    const copy = storedImage(frame.html, '.cors').getAttribute(COPY_ATTRIBUTE)!;
     expect(storedImage(frame.html, '.plain').getAttribute('src')).toBe(plain);
     expect(copy).toMatch(/^data:image\/jpeg;base64,/);
     expect(await naturalSize(copy)).toEqual([100, 75]);
@@ -73,7 +74,64 @@ describe('image copies in a real browser', () => {
     const painted = overlayShadow()!.querySelector<HTMLImageElement>('.cors')!;
     await painted.decode();
     expect(painted.naturalWidth).toBe(100);
+    expect(painted.matches('img[src="' + cors + '"]')).toBe(true);
     expect(requested(cors)).toBe(false);
+  });
+
+  it('uses the original picture candidate when a stored copy fails', async () => {
+    const fallback = imageUrl('/plain.png');
+    const chosen = imageUrl('/cors.png');
+    await startLiveApp(
+      { routes: ['/'] },
+      `<picture><source srcset="${chosen} 1x"><img src="${fallback}" crossorigin="anonymous" sizes="100px" ${SIZE}></picture>`,
+    );
+    await imagesLoaded();
+    await capture();
+    const [frame] = await readAllFrames();
+    const doc = new DOMParser().parseFromString(frame.html, 'text/html');
+    doc.querySelector('img')!.setAttribute(COPY_ATTRIBUTE, 'data:image/jpeg;base64,AAAA');
+    await putRawFrame({ ...frame, html: doc.body.innerHTML });
+    await reload();
+    await boot({ routes: ['/'] });
+    const image = overlayShadow()!.querySelector('img')!;
+    await expect.poll(() => image.complete && image.naturalWidth).toBe(400);
+    expect(image.currentSrc).toBe(chosen);
+    expect(image.src).toBe(fallback);
+    expect(image.sizes).toBe('100px');
+  });
+
+  it('keeps a sticky logo after scrolling and skips an image clipped inside the viewport', async () => {
+    const url = imageUrl('/cors.png');
+    await startLiveApp(
+      { routes: ['/'] },
+      `<header style="position:sticky;top:0"><img class="logo" src="${url}" crossorigin="anonymous" ${SIZE}></header><div style="overflow:hidden;height:40px"><div style="height:70px"></div><img class="clipped" src="${url}" ${SIZE}></div><div style="height:400vh"></div>`,
+    );
+    await imagesLoaded();
+    window.scrollTo(0, innerHeight * 2);
+    try {
+      await capture();
+    } finally {
+      window.scrollTo(0, 0);
+    }
+    const [frame] = await readAllFrames();
+    expect(storedImage(frame.html, '.logo').hasAttribute(COPY_ATTRIBUTE)).toBe(true);
+    expect(storedImage(frame.html, '.clipped').srcset).toBe(PLACEHOLDER_SRC + ' 1x');
+  });
+
+  it('keeps an image moved into view by removing an excluded banner', async () => {
+    const url = imageUrl('/cors.png');
+    await startLiveApp(
+      { routes: ['/'] },
+      `<div data-lastframe-exclude style="height:150vh"></div><img src="${url}" crossorigin="anonymous" ${SIZE}>`,
+    );
+    await imagesLoaded();
+    await capture();
+    await reload();
+    await boot({ routes: ['/'] });
+    const image = overlayShadow()!.querySelector('img')!;
+    await image.decode();
+    expect(image.getBoundingClientRect().top).toBeLessThan(innerHeight);
+    expect(image.naturalWidth).toBe(100);
   });
 
   it('empties images the unscrolled frame would not show, using real layout', async () => {
@@ -97,7 +155,9 @@ describe('image copies in a real browser', () => {
     }
 
     const [frame] = await readAllFrames();
-    expect(storedImage(frame.html, '.top').getAttribute('src')).toMatch(/^data:image\/jpeg/);
-    expect(storedImage(frame.html, '.deep').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+    expect(storedImage(frame.html, '.top').getAttribute(COPY_ATTRIBUTE)).toMatch(
+      /^data:image\/jpeg/,
+    );
+    expect(storedImage(frame.html, '.deep').getAttribute('srcset')).toBe(PLACEHOLDER_SRC + ' 1x');
   });
 });

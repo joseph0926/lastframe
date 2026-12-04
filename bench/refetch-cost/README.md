@@ -16,7 +16,7 @@ whether that blocks the page was not known.
 node server.mjs 8765 8766
 ```
 
-Open `http://127.0.0.1:8765/` and leave the tab in front. The images come from port 8766, so they
+Open `http://127.0.0.1:8765/` and leave the tab in front. The page uses the image port passed to the server (8766 by default), so they
 are cross-origin to the page. The page reloads itself 40 times (5 conditions x 8 rounds, round 0
 is a warmup) and posts each run to `results.jsonl`. Then:
 

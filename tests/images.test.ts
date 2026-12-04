@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { boot } from '../src/boot';
 import { capture } from '../src/capture';
+import { COPY_ATTRIBUTE } from '../src/image-copy';
 import { PLACEHOLDER_SRC } from '../src/images';
 import type { LastframePolicy } from '../src/policy';
-import { overlayShadow, readAllFrames, reload, startLiveApp } from './helpers';
+import { overlayShadow, putRawFrame, readAllFrames, reload, startLiveApp } from './helpers';
 
 /**
  * jsdom has no layout, no image decoding, and no canvas, so each test states where
@@ -97,7 +98,7 @@ describe('image copies', () => {
     const [frame] = await readAllFrames();
     const image = storedImage(frame.html, '.photo');
     expect(drawn).toEqual([{ src: '/photo.jpg', width: 100, height: 75 }]);
-    expect(image.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,A+$/);
+    expect(image.getAttribute(COPY_ATTRIBUTE)).toMatch(/^data:image\/jpeg;base64,A+$/);
     expect(image.getAttribute('alt')).toBe('Lake');
     expect(frame.imageCopies).toBe(1);
   });
@@ -136,7 +137,9 @@ describe('image copies', () => {
     const avatar = storedImage(frame.html, '.avatar');
     expect(avatar.getAttribute('src')).toBe('https://cdn.example/avatar.jpg');
     expect(avatar.getAttribute('srcset')).toBe('https://cdn.example/avatar@2x.jpg 2x');
-    expect(storedImage(frame.html, '.logo').getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(storedImage(frame.html, '.logo').getAttribute(COPY_ATTRIBUTE)).toMatch(
+      /^data:image\/jpeg/,
+    );
     expect(frame.imageCopies).toBe(1);
   });
 
@@ -156,12 +159,12 @@ describe('image copies', () => {
 
     await captureWith({ routes: ['/'] }, '<img class="badge" src="/badge.png">', { '.badge': {} });
 
-    expect(storedImage(await storedHTML(), '.badge').getAttribute('src')).toMatch(
+    expect(storedImage(await storedHTML(), '.badge').getAttribute(COPY_ATTRIBUTE)).toMatch(
       /^data:image\/png;base64,/,
     );
   });
 
-  it('drops srcset, sizes, and <picture> sources so the copy is what gets shown', async () => {
+  it('retains original responsive candidates for restore-time fallback', async () => {
     fakeCanvas();
 
     await captureWith(
@@ -173,9 +176,10 @@ describe('image copies', () => {
 
     const html = await storedHTML();
     const hero = storedImage(html, '.hero');
-    expect(html).not.toContain('<source');
-    expect(hero.hasAttribute('srcset')).toBe(false);
-    expect(hero.hasAttribute('sizes')).toBe(false);
+    expect(html).toContain('/hero.avif');
+    expect(hero.getAttribute('srcset')).toBe('/hero-2x.jpg 2x');
+    expect(hero.getAttribute('sizes')).toBe('100px');
+    expect(hero.getAttribute(COPY_ATTRIBUTE)).toMatch(/^data:image/);
   });
 
   it('never copies masked images', async () => {
@@ -198,6 +202,31 @@ describe('image copies', () => {
     expect(drawn).toHaveLength(1);
   });
 
+  it('reads fresh pixels after a reload, scope change, or clearing stored frames', async () => {
+    const { clearFrames, setScope } = await import('../src/index');
+    const drawn = fakeCanvas();
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/avatar">', { '.photo': {} });
+    document.querySelector('.photo')!.dispatchEvent(new Event('load'));
+    await capture();
+    setScope('next');
+    await capture();
+    await clearFrames();
+    await capture();
+    expect(drawn).toHaveLength(4);
+  });
+
+  it('skips legacy copies whose original source cannot be recovered', async () => {
+    fakeCanvas();
+    await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
+    const [frame] = await readAllFrames();
+    delete frame.imageCopyFormat;
+    frame.html = '<div id="root"><img src="data:image/jpeg;base64,AAAA"></div>';
+    await putRawFrame(frame);
+    await reload();
+    await boot({ routes: ['/'] });
+    expect(overlayShadow()).toBeNull();
+  });
+
   it('paints the copy on the next visit', async () => {
     fakeCanvas();
     await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
@@ -206,7 +235,7 @@ describe('image copies', () => {
     await boot({ routes: ['/'] });
 
     const painted = overlayShadow()?.querySelector('.photo');
-    expect(painted?.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,/);
+    expect(painted?.getAttribute('srcset')).toMatch(/^data:image\/jpeg;base64,/);
   });
 });
 
@@ -222,8 +251,28 @@ describe('image budget', () => {
 
     const html = await storedHTML();
     expect(captured?.bytes).toBeLessThanOrEqual(45_000);
-    expect(storedImage(html, '.first').getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(storedImage(html, '.first').getAttribute(COPY_ATTRIBUTE)).toMatch(/^data:image\/jpeg/);
     expect(storedImage(html, '.second').getAttribute('src')).toBe('/2.jpg');
+  });
+
+  it('does not encode images when the frame already exceeds the limit', async () => {
+    const drawn = fakeCanvas();
+    const captured = await captureWith({ routes: ['/'], maxBytes: 100 }, twoPhotos, layout);
+    expect(captured).toBeNull();
+    expect(drawn).toHaveLength(0);
+  });
+
+  it('stores the URLs without encoding when the frame exactly fits', async () => {
+    const drawn = fakeCanvas();
+    const baseline = await captureWith({ routes: ['/'], images: 'url' }, twoPhotos, layout);
+    await reload();
+    const captured = await captureWith(
+      { routes: ['/'], maxBytes: baseline!.bytes },
+      twoPhotos,
+      layout,
+    );
+    expect(captured?.bytes).toBe(baseline!.bytes);
+    expect(drawn).toHaveLength(0);
   });
 
   it('still stores the frame with URLs when no copy fits', async () => {
@@ -250,8 +299,8 @@ describe('images outside the frame', () => {
 
     const below = storedImage(await storedHTML(), '.below');
     expect(drawn).toEqual([]);
-    expect(below.getAttribute('src')).toBe(PLACEHOLDER_SRC);
-    expect(below.hasAttribute('srcset')).toBe(false);
+    expect(below.getAttribute('srcset')).toBe(PLACEHOLDER_SRC + ' 1x');
+    expect(below.getAttribute('src')).toBe('/below.jpg');
     expect(below.getAttribute('width')).toBe('120');
     expect(below.getAttribute('height')).toBe('90');
     expect(below.getAttribute('style')).toBe('border-radius: 4px;aspect-ratio:120 / 90');
@@ -289,8 +338,10 @@ describe('images outside the frame', () => {
     await capture();
 
     const html = await storedHTML();
-    expect(storedImage(html, '.scrolled-past').getAttribute('src')).toMatch(/^data:image\/jpeg/);
-    expect(storedImage(html, '.in-view').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+    expect(storedImage(html, '.scrolled-past').getAttribute(COPY_ATTRIBUTE)).toMatch(
+      /^data:image\/jpeg/,
+    );
+    expect(storedImage(html, '.in-view').getAttribute('srcset')).toBe(PLACEHOLDER_SRC + ' 1x');
   });
 
   it('treats a zero-size image as outside the frame', async () => {
@@ -300,7 +351,9 @@ describe('images outside the frame', () => {
       '.hidden': { width: 0, height: 0 },
     });
 
-    expect(storedImage(await storedHTML(), '.hidden').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+    expect(storedImage(await storedHTML(), '.hidden').getAttribute('srcset')).toBe(
+      PLACEHOLDER_SRC + ' 1x',
+    );
   });
 });
 
@@ -318,7 +371,7 @@ describe("images: 'url'", () => {
     expect(drawn).toEqual([]);
     expect(frame.imageCopies).toBe(0);
     expect(storedImage(frame.html, '.shown').getAttribute('src')).toBe('/shown.jpg');
-    expect(storedImage(frame.html, '.below').getAttribute('src')).toBe(PLACEHOLDER_SRC);
+    expect(storedImage(frame.html, '.below').getAttribute('srcset')).toBe(PLACEHOLDER_SRC + ' 1x');
   });
 
   it('does not paint a frame that holds copies once the policy switches to URLs', async () => {

@@ -150,11 +150,11 @@ lastframe({
 
 ### Images
 
-With `images: 'copy'`, each `<img>` in the frame is stored as a small JPEG copy (PNG when it has transparent pixels) at the size it was displayed, drawn from the image already on screen. Painting the frame then loads nothing over the network and decodes small images instead of the originals, and it keeps working when the original URL expires or is not reachable yet.
+With `images: 'copy'`, each `<img>` in the frame is stored as a small JPEG copy (PNG when it has transparent pixels) at the size it was displayed, drawn from the image already on screen. The frame keeps the original `src` for CSS selectors and displays the copy without requesting the original. If the browser blocks the copy (for example, under an image Content Security Policy) or cannot decode it, Lastframe retries once with the original image sources, including `<picture>` and `srcset`.
 
 - An image the page cannot read keeps its URL, as with `images: 'url'`. That is a cross-origin image served without CORS, or loaded without the `crossorigin` attribute. So is an image that had not finished loading.
 - Copies only use the room the rest of the frame leaves under `maxBytes`, in document order. Images that do not fit keep their URLs.
-- The frame is painted from the top of the page, unscrolled. Images it would not show are stored as empty placeholders of the same size in both modes, so they are not requested.
+- The frame is painted from the top of the page, unscrolled. When the capture can determine that an image will be outside the visible area, it is stored as a same-size empty placeholder in both modes, so the original is not requested.
 
 ## Privacy and safety
 

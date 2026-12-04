@@ -35,8 +35,10 @@ for (const batch of new Set(runs.map((row) => row.batch))) {
   const batchRuns = runs.filter((row) => row.batch === batch);
   console.log(`\nbatch ${batch}: ${batchRuns[0].ua} viewport ${batchRuns[0].viewport.join('x')}`);
   for (const condition of new Set(batchRuns.map((row) => row.condition))) {
-    const group = batchRuns.filter((row) => row.condition === condition);
-    console.log(`  ${condition} (n=${group.length})`);
+    const attempts = batchRuns.filter((row) => row.condition === condition);
+    // Older result files did not record failures. Keep their historical summaries readable.
+    const group = attempts.filter((row) => !row.failedImages && row.visible > 0);
+    console.log(`  ${condition} (n=${group.length}, excluded=${attempts.length - group.length})`);
     for (const field of FIELDS) {
       const values = numbers(group.map((row) => row[field]));
       if (values.length === 0) continue;
