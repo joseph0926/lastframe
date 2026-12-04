@@ -1,5 +1,11 @@
 # lastframe
 
+## 0.2.1
+
+### Patch Changes
+
+- ed9f56e: Keep image URL selectors working in restored frames. When a copy cannot load, retry the original responsive image. Invalidate cached pixels when the account or image changes, avoid encoding frames that already fill their budget, and improve visibility checks for sticky headers, clipped images, and excluded content.
+
 ## 0.2.0
 
 ### Minor Changes
