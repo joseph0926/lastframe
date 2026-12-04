@@ -218,11 +218,13 @@ describe('image copies', () => {
   it('skips legacy copies whose original source cannot be recovered', async () => {
     fakeCanvas();
     await captureWith({ routes: ['/'] }, '<img class="photo" src="/photo.jpg">', { '.photo': {} });
+    // End the live visit before editing its stored frame so idle capture cannot replace it.
+    await reload();
     const [frame] = await readAllFrames();
+    expect(frame.imageCopies).toBe(1);
     delete frame.imageCopyFormat;
     frame.html = '<div id="root"><img src="data:image/jpeg;base64,AAAA"></div>';
     await putRawFrame(frame);
-    await reload();
     await boot({ routes: ['/'] });
     expect(overlayShadow()).toBeNull();
   });
