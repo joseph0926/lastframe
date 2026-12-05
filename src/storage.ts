@@ -45,10 +45,24 @@ export function readFrame(db: IDBDatabase, key: string): Promise<unknown> {
   return requestToPromise(tx.objectStore(STORE).get(key));
 }
 
-export async function writeFrame(db: IDBDatabase, frame: Frame): Promise<void> {
+/**
+ * Stores the frame unless the store already holds a newer capture of the same key,
+ * which another tab can write while this one is still capturing. Returns whether
+ * the frame was stored.
+ */
+export async function writeFrame(db: IDBDatabase, frame: Frame): Promise<boolean> {
   const tx = db.transaction(STORE, 'readwrite');
-  tx.objectStore(STORE).put(frame);
+  const store = tx.objectStore(STORE);
+  let written = false;
+  const request = store.get(frame.key);
+  request.onsuccess = () => {
+    const stored = request.result as { capturedAt?: unknown } | undefined;
+    if (typeof stored?.capturedAt === 'number' && stored.capturedAt > frame.capturedAt) return;
+    store.put(frame);
+    written = true;
+  };
   await transactionDone(tx);
+  return written;
 }
 
 export async function clearFrameStore(db: IDBDatabase): Promise<void> {

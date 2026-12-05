@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { boot } from '../src/boot';
-import { capture } from '../src/capture';
+import { capture, onCapture } from '../src/capture';
 import { COPY_ATTRIBUTE } from '../src/image-copy';
 import { PLACEHOLDER_SRC } from '../src/images';
 import type { LastframePolicy } from '../src/policy';
@@ -238,6 +238,130 @@ describe('image copies', () => {
 
     const painted = overlayShadow()?.querySelector('.photo');
     expect(painted?.getAttribute('srcset')).toMatch(/^data:image\/jpeg;base64,/);
+  });
+});
+
+describe('idle capture', () => {
+  /** Holds the idle callback that `ready()` schedules, so the test decides when it runs. */
+  function holdIdleCallback(): () => void {
+    const callbacks: Array<() => void> = [];
+    vi.stubGlobal('requestIdleCallback', (callback: () => void) => callbacks.push(callback));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    return () => callbacks.splice(0).forEach((callback) => callback());
+  }
+
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const twoPhotos =
+    '<p class="text">Inbox</p><img class="a" src="/a.jpg"><img class="b" src="/b.jpg">';
+
+  async function startWithTwoPhotos(routes = ['/']): Promise<() => void> {
+    const runIdle = holdIdleCallback();
+    await startLiveApp({ routes }, twoPhotos);
+    layOut('.a', {});
+    layOut('.b', { left: 120 });
+    return runIdle;
+  }
+
+  it('encodes one image per task, so the page can respond in between', async () => {
+    const drawn = fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+    const captured = new Promise((resolve) => onCapture(resolve));
+
+    runIdle();
+    expect(drawn).toHaveLength(0);
+    await nextTask();
+    expect(drawn).toHaveLength(1);
+    await nextTask();
+    expect(drawn).toHaveLength(2);
+
+    await captured;
+    const html = await storedHTML();
+    expect(storedImage(html, '.a').getAttribute(COPY_ATTRIBUTE)).toMatch(/^data:image\/jpeg/);
+    expect(storedImage(html, '.b').getAttribute(COPY_ATTRIBUTE)).toMatch(/^data:image\/jpeg/);
+  });
+
+  it('gives way to a capture that starts meanwhile, so an older frame never overwrites it', async () => {
+    fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+
+    runIdle();
+    document.querySelector('.text')!.textContent = 'Archive';
+    window.dispatchEvent(new Event('pagehide'));
+    await settle();
+
+    const frames = await readAllFrames();
+    expect(frames).toHaveLength(1);
+    expect(frames[0].html).toContain('Archive');
+    expect(frames[0].imageCopies).toBe(2);
+  });
+
+  it('stores nothing when another tab changes the scope meanwhile', async () => {
+    fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+
+    runIdle();
+    window.localStorage.setItem('lastframe:scope', 'next');
+    await settle();
+
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('stores nothing when frames are cleared meanwhile', async () => {
+    const { clearFrames } = await import('../src/index');
+    fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+
+    runIdle();
+    await clearFrames();
+    await settle();
+
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('keeps going when a route outside the policy is captured meanwhile', async () => {
+    fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+
+    runIdle();
+    window.history.pushState(null, '', '/other');
+    expect(await capture()).toBeNull();
+    await settle();
+
+    const frames = await readAllFrames();
+    expect(frames.map(({ route }) => route)).toEqual(['/']);
+    expect(frames[0].imageCopies).toBe(2);
+  });
+
+  it('keeps going when another route is captured meanwhile', async () => {
+    fakeCanvas();
+    const runIdle = await startWithTwoPhotos(['/', '/other']);
+
+    runIdle();
+    window.history.pushState(null, '', '/other');
+    await capture();
+    await settle();
+
+    const frames = await readAllFrames();
+    expect(frames.map(({ route }) => route).sort()).toEqual(['/', '/other']);
+    expect(frames.find(({ route }) => route === '/')?.imageCopies).toBe(2);
+  });
+
+  it('keeps the URL of an image whose source changed meanwhile', async () => {
+    const drawn = fakeCanvas();
+    const runIdle = await startWithTwoPhotos();
+    const captured = new Promise((resolve) => onCapture(resolve));
+
+    runIdle();
+    document.querySelector('.a')!.setAttribute('src', '/c.jpg');
+    await captured;
+
+    const html = await storedHTML();
+    expect(drawn.map(({ src }) => src)).toEqual(['/b.jpg']);
+    expect(storedImage(html, '.a').getAttribute('src')).toBe('/a.jpg');
+    expect(storedImage(html, '.a').hasAttribute(COPY_ATTRIBUTE)).toBe(false);
   });
 });
 

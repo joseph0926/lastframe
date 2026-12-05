@@ -1,7 +1,13 @@
 import { getChannel } from './channel';
 import { collectStyles } from './css';
 import { currentRoute, frameBytes, frameKey, type Frame, type FrameShellNode } from './frame';
-import { copyImages, pairImages, prepareImages, type ImageCandidate } from './images';
+import {
+  copyImages,
+  copyImagesGradually,
+  pairImages,
+  prepareImages,
+  type ImageCandidate,
+} from './images';
 import { debug, warn } from './log';
 import { applyMask, measureMedia, needsMediaSizes, removeExcluded, type MediaSize } from './mask';
 import { matchRoute, maskSignature } from './policy';
@@ -37,6 +43,12 @@ const listeners = new Set<CaptureListener>();
 let captureRoot: Element | null = null;
 let dbPromise: Promise<IDBDatabase> | null = null;
 let stopListening: (() => void) | null = null;
+let captureCount = 0;
+/**
+ * The latest capture of each frame key, so an idle capture still copying images
+ * knows a later capture of the same frame has overtaken it.
+ */
+const latestCaptures = new Map<string, number>();
 
 function getDB(): Promise<IDBDatabase> {
   // One connection for the page's lifetime: on `pagehide` there is no time to open one.
@@ -133,9 +145,21 @@ function prepareRoot(
  * cannot see, such as `location.assign()`.
  *
  * Resolves to `null` when the page is not eligible: the app has not called
- * `ready()`, the route is not in the policy, or the frame is too large.
+ * `ready()`, the route is not in the policy, or the frame is too large. It also
+ * resolves to `null` when another tab has meanwhile stored a newer frame of the
+ * same route, which is kept.
  */
-export async function capture(): Promise<CapturedFrame | null> {
+export function capture(): Promise<CapturedFrame | null> {
+  return captureFrame(false);
+}
+
+/**
+ * With `gradual`, images are copied one per task, and the capture is dropped when
+ * a later capture of the same frame starts, the scope changes, or capturing stops
+ * before it is written. Without it, the frame is taken in one go, as `pagehide`
+ * requires.
+ */
+async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
   const channel = getChannel();
   const policy = channel.policy;
   if (channel.status !== 'live' || !policy) return null;
@@ -151,13 +175,17 @@ export async function capture(): Promise<CapturedFrame | null> {
   }
 
   const scope = readScope();
+  const key = frameKey(scope, route);
+  const id = ++captureCount;
+  latestCaptures.set(key, id);
+  const current = () => latestCaptures.get(key) === id && readScope() === scope;
   let frame: Frame;
   let bytes: number;
   try {
     const { styles, fonts } = policy.styles ? collectStyles() : { styles: [], fonts: [] };
     const { clone, images } = prepareRoot(root, rule.mask, policy.exclude);
     frame = {
-      key: frameKey(scope, route),
+      key,
       route,
       scope,
       version: policy.version,
@@ -172,7 +200,11 @@ export async function capture(): Promise<CapturedFrame | null> {
     bytes = frameBytes(frame);
     if (policy.images === 'copy' && bytes < policy.maxBytes && images.length > 0) {
       // Copies get the room the rest of the frame leaves under maxBytes.
-      const copied = copyImages(images, policy.maxBytes - bytes, scope);
+      const budget = policy.maxBytes - bytes;
+      const copied = gradual
+        ? await copyImagesGradually(images, budget, scope, current)
+        : copyImages(images, budget, scope);
+      if (copied === null) return null;
       if (copied > 0) {
         frame.html = clone.outerHTML;
         frame.imageCopies = copied;
@@ -191,7 +223,12 @@ export async function capture(): Promise<CapturedFrame | null> {
   }
 
   try {
-    await writeFrame(await getDB(), frame);
+    const db = await getDB();
+    if (gradual && !current()) return null;
+    if (!(await writeFrame(db, frame))) {
+      debug(`Kept a newer frame for ${route} stored by another tab`);
+      return null;
+    }
   } catch (error) {
     warn(`Failed to store the frame for ${route}`, error);
     return null;
@@ -248,7 +285,8 @@ export function startCapture(root?: Element | null): void {
     if (idleHandle !== null) return;
     const run = () => {
       idleHandle = null;
-      save();
+      // Hidden and pagehide captures still run meanwhile, and overtake this one.
+      void captureFrame(true);
     };
     idleHandle = idleWindow.requestIdleCallback
       ? idleWindow.requestIdleCallback(run, { timeout: IDLE_CAPTURE_TIMEOUT })
@@ -267,6 +305,7 @@ export function startCapture(root?: Element | null): void {
   void pruneInBackground();
 
   stopListening = () => {
+    latestCaptures.clear();
     if (idleHandle !== null) {
       if (idleWindow.cancelIdleCallback) idleWindow.cancelIdleCallback(idleHandle);
       else window.clearTimeout(idleHandle);
