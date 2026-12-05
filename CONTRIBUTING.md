@@ -57,6 +57,7 @@ To see a change end to end, run `pnpm demo:build && pnpm demo:preview`, open the
 1. Run `pnpm verify`. It runs type checks, lint, format check, tests, the release script tests, the build, and the package checks, the same as CI.
 2. Update the README (and `docs/README.ko.md`) when you change behavior or options.
 3. Add a changeset when the change affects the published package: `pnpm changeset`.
+4. Maintainers who release with the pull request then run `pnpm run release:version`. It bumps the version and writes `CHANGELOG.md`, and merging stages the version on npm. Otherwise the changeset waits in the "Version Packages" pull request.
 
 ### Checklist
 

@@ -86,11 +86,12 @@ The active `main protection` ruleset protects the default branch:
 ## Release Process
 
 1. Contributors add changesets via `pnpm changeset`
-2. The Changesets action creates a "Version Packages" PR
-3. Maintainer reviews and merges the version PR
-4. CI stages the new version on npm with `npm stage publish` through trusted publishing
-5. Maintainer approves the staged version on npmjs.com with 2FA
-6. Maintainer runs the "GitHub Release" workflow on main to create the tag and release
+2. To release with a pull request, the maintainer runs `pnpm run release:version` in it, which bumps the version and writes `CHANGELOG.md`
+3. When a pull request that changes the version merges, CI stages that version on npm with `npm stage publish` through trusted publishing
+4. Maintainer approves the staged version on npmjs.com with 2FA
+5. The "GitHub Release" workflow tags the commit npm recorded for the version and creates the release
+
+Changesets that merge without a version bump collect in a "Version Packages" PR; merging it releases them the same way.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for detailed contribution guidelines.
 

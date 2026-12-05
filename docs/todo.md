@@ -42,6 +42,11 @@
 - [ ] **다른 탭에서 로그아웃한 뒤 남은 탭이 이전 사용자 화면을 저장하는 문제.** 2026-12-05 등록. B 탭이 `setScope(null)`과 `clearFrames()`를 불러도 A 탭은 알지 못한 채 이전 사용자의 화면을 띄우고 있다. A가 닫히면 `pagehide` 캡처가 `localStorage`에서 바뀐 범위(`null`)를 읽어(`src/capture.ts`의 `readScope()`) 이전 사용자 화면을 그 범위로 저장하고, 다음 비로그인 방문에서 재생될 수 있다. `clearFrames`의 문서 약속("the next visitor never sees the previous user's screen")과 어긋난다. 코드를 읽어 확인했고 재현하지 않았다.
   - 후보(정하지 않음): 범위가 바뀐 것을 `storage` 이벤트로 감지한 탭이 캡처를 멈추기, 캡처 시작 때의 범위를 탭이 기억하고 다르면 저장하지 않기.
 
+- [ ] **릴리스에서 사람이 하는 단계를 npm 승인 하나로 줄이기.** 2026-12-05 등록. 지금은 "Version Packages" PR 머지, npmjs.com 승인, GitHub Release 수동 실행의 세 단계가 사람 몫이고, 마지막 단계를 잊어 0.2.1과 0.2.2의 태그가 늦게 붙거나 빠졌다.
+  - 2026-12-05 구현. `release.yml`은 머지된 PR의 `package.json` 변경에 `version` 줄이 있고 그 버전이 npm에 없으면 stage한다(기능 PR에서 `pnpm run release:version`을 실행하면 버전 PR 없이 릴리스된다). `github-release.yml`은 30분마다, main 푸시 때와 수동으로 실행되어 릴리스가 없는 npm 버전을 npm에 기록된 커밋(`gitHead`)에 태그한다. 그 커밋이 main에 있고 `package.json`이 같은 버전을 가리킬 때만 만들며, workflow 파일이 main과 달라 `GITHUB_TOKEN`으로 태그할 수 없으면 수동 명령을 남기고 다른 버전은 계속 처리한다. 릴리스 스크립트 단위 테스트 12개는 각 검사를 빼면 실패하는 것을 확인했다. 실제 npm과 GitHub 상태로 모의 실행하자 `lastframe@0.2.2`만 `8f86cd9`에 만들 대상으로 나왔고, 지난 PR 4개의 머지 커밋으로 분기 판단을 재현하자 버전 PR은 "이미 npm에 있음", 기능 PR은 stage하지 않음으로 나왔다.
+  - 2026-12-05 관리자가 npmjs.com에서 CI 밖의 게시 경로(게시 권한이 있는 장기 토큰 등)가 없음을 확인했다. 머지 전 기존 GitHub Release 워크플로로 `lastframe@0.2.2`를 `8f86cd9`(npm `gitHead`와 같음)에 태그했다.
+  - 확인하지 않은 것: 머지 뒤 실제 stage와 예약 실행의 태그 생성.
+
 ## 2026-12-05 완료한 일
 
 - [x] **Chrome에서 이미지 사본을 만드는 캡처가 메인 스레드를 오래 막는 문제.** 2026-12-04 등록. `copyImages`(`src/images.ts`)는 화면 안 이미지를 한 동기 루프로 그린다. `bench/refetch-cost`에서 4000x3000 사진 25장을 200x150으로 복사하자 Chrome 158에서 장당 37ms, 약 1초짜리 긴 작업 하나가 됐다. Safari 27.2(64ms)와 갤러리 WKWebView(40ms)에서는 생기지 않았다. 사본은 `WeakMap`에 남아 같은 이미지는 다시 그리지 않지만, 준비 직후 유휴 캡처에서 한 번은 생긴다.

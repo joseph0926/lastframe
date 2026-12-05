@@ -1,86 +1,72 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
 
 const {
-  createGithubReleases,
-  createReleasePlan,
+  createGithubRelease,
   extractReleaseNotes,
-  parsePackageManifests,
-  parsePublishedPackages,
-  publishedPackagesFromManifests,
+  planRelease,
+  releasableVersions,
+  releasePublishedVersions,
 } = require('./create-github-releases.cjs');
 
 const RELEASE_SHA = '0123456789abcdef0123456789abcdef01234567';
+const OTHER_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
+const CHANGELOG = '# lastframe\n\n## 1.2.3\n\n- Safe release\n\n## 1.2.2\n\n- Previous\n';
 
-function createFixture() {
-  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lastframe-release-'));
-  const packageDir = rootDir;
+const RELEASE = {
+  name: 'lastframe',
+  version: '1.2.3',
+  tag: 'lastframe@1.2.3',
+  prerelease: false,
+  notes: '- Safe release\n',
+};
 
-  fs.writeFileSync(
-    path.join(packageDir, 'package.json'),
-    JSON.stringify({ name: 'lastframe', version: '1.2.3' }),
-  );
-  fs.writeFileSync(
-    path.join(packageDir, 'CHANGELOG.md'),
-    '# lastframe\n\n## 1.2.3\n\n- Safe release\n\n## 1.2.2\n\n- Previous\n',
-  );
-
-  return rootDir;
+function createGit({
+  ancestors = [RELEASE_SHA],
+  workflowsChanged = [],
+  files = {
+    [`${RELEASE_SHA}:package.json`]: JSON.stringify({ name: 'lastframe', version: '1.2.3' }),
+    [`${RELEASE_SHA}:CHANGELOG.md`]: CHANGELOG,
+  },
+} = {}) {
+  return {
+    isAncestorOfHead: (sha) => ancestors.includes(sha),
+    readFile(sha, filePath) {
+      const content = files[`${sha}:${filePath}`];
+      if (content === undefined) {
+        throw new Error(`missing ${sha}:${filePath}`);
+      }
+      return content;
+    },
+    workflowsMatchHead: (sha) => !workflowsChanged.includes(sha),
+  };
 }
 
-function createApi({ publishedVersion = '1.2.3', target = null, release = null } = {}) {
-  let currentTarget = target;
-  let currentRelease = release;
+function createApi({
+  versions = ['1.2.3'],
+  gitHeads = { '1.2.3': RELEASE_SHA },
+  tags = {},
+  releases = {},
+} = {}) {
   const created = [];
 
   return {
     created,
-    getPublishedVersion() {
-      return publishedVersion;
-    },
-    getRelease() {
-      return currentRelease;
-    },
-    getTagTarget() {
-      return currentTarget;
-    },
-    createRelease(planned, releaseSha) {
-      created.push({ planned, releaseSha });
-      currentTarget = releaseSha;
-      currentRelease = {
-        tag_name: planned.tag,
+    getPublishedVersions: () => versions,
+    getGitHead: (name, version) => gitHeads[version] ?? null,
+    getRelease: (tag) => releases[tag] ?? null,
+    getTagTarget: (tag) => tags[tag] ?? null,
+    createRelease(release, releaseSha) {
+      created.push({ tag: release.tag, releaseSha });
+      tags[release.tag] = releaseSha;
+      releases[release.tag] = {
+        tag_name: release.tag,
         draft: false,
-        prerelease: planned.prerelease,
+        prerelease: release.prerelease,
       };
     },
   };
 }
-
-test('parses and validates published packages', () => {
-  assert.deepEqual(parsePublishedPackages('[{"name":"lastframe","version":"1.2.3"}]'), [
-    { name: 'lastframe', version: '1.2.3' },
-  ]);
-  assert.throws(
-    () => parsePublishedPackages('[{"name":"other","version":"1.2.3"}]'),
-    /invalid package/,
-  );
-  assert.throws(
-    () =>
-      parsePublishedPackages(
-        '[{"name":"lastframe","version":"1.2.3"},{"name":"lastframe","version":"1.2.4"}]',
-      ),
-    /duplicate package/,
-  );
-});
-
-test('parses and validates package manifest paths', () => {
-  assert.deepEqual(parsePackageManifests('["package.json"]'), ['package.json']);
-  assert.throws(() => parsePackageManifests('["demo/package.json"]'), /invalid path/);
-  assert.throws(() => parsePackageManifests('["package.json","package.json"]'), /duplicate path/);
-});
 
 test('extracts only the requested changelog section', () => {
   const notes = extractReleaseNotes(
@@ -91,198 +77,120 @@ test('extracts only the requested changelog section', () => {
   assert.equal(notes, '- Current\n');
 });
 
-test('builds a release plan from the verified package manifests', (context) => {
-  const rootDir = createFixture();
-  context.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-
-  const publishedPackages = publishedPackagesFromManifests(rootDir, [
-    'package.json',
+test('skips the trusted publisher placeholder and malformed versions', () => {
+  assert.deepEqual(releasableVersions(['0.0.0-stage', '0.1.0', 'latest', '0.2.0-beta.1']), [
+    '0.1.0',
+    '0.2.0-beta.1',
   ]);
+});
 
-  assert.deepEqual(createReleasePlan(rootDir, publishedPackages), [
-    {
-      name: 'lastframe',
-      version: '1.2.3',
-      tag: 'lastframe@1.2.3',
-      prerelease: false,
-      notes: '- Safe release\n',
+test('plans a release at the commit npm recorded', () => {
+  assert.deepEqual(
+    planRelease({ name: 'lastframe', version: '1.2.3', gitHead: RELEASE_SHA, git: createGit() }),
+    { release: RELEASE, releaseSha: RELEASE_SHA },
+  );
+});
+
+test('refuses a commit npm did not record, or one that is not on main', () => {
+  const plan = (gitHead, git = createGit()) =>
+    planRelease({ name: 'lastframe', version: '1.2.3', gitHead, git });
+
+  assert.throws(() => plan(null), /npm records no commit/);
+  assert.throws(() => plan('main'), /npm records no commit/);
+  assert.throws(() => plan(RELEASE_SHA, createGit({ ancestors: [] })), /is not on main/);
+});
+
+test('refuses a commit whose package.json describes another version', () => {
+  const git = createGit({
+    files: {
+      [`${RELEASE_SHA}:package.json`]: JSON.stringify({ name: 'lastframe', version: '1.2.2' }),
+      [`${RELEASE_SHA}:CHANGELOG.md`]: CHANGELOG,
     },
-  ]);
+  });
+
   assert.throws(
-    () => createReleasePlan(rootDir, [{ name: 'lastframe', version: '1.2.4' }]),
-    /does not match the verified revision/,
+    () => planRelease({ name: 'lastframe', version: '1.2.3', gitHead: RELEASE_SHA, git }),
+    /does not describe lastframe@1\.2\.3/,
+  );
+});
+
+test('explains how to tag a commit whose workflow files differ from main', () => {
+  const git = createGit({ workflowsChanged: [RELEASE_SHA] });
+
+  assert.throws(
+    () => planRelease({ name: 'lastframe', version: '1.2.3', gitHead: RELEASE_SHA, git }),
+    /git tag lastframe@1\.2\.3 0123456/,
   );
 });
 
 test('creates and verifies a missing release', () => {
   const api = createApi();
-  const plan = [
-    {
-      name: 'lastframe',
-      version: '1.2.3',
-      tag: 'lastframe@1.2.3',
-      prerelease: false,
-      notes: '- Safe release\n',
-    },
-  ];
 
-  createGithubReleases({ plan, releaseSha: RELEASE_SHA, api, log() {} });
+  createGithubRelease({ release: RELEASE, releaseSha: RELEASE_SHA, api, log() {} });
 
-  assert.equal(api.created.length, 1);
-  assert.equal(api.created[0].releaseSha, RELEASE_SHA);
+  assert.deepEqual(api.created, [{ tag: 'lastframe@1.2.3', releaseSha: RELEASE_SHA }]);
 });
 
-test('dry-run validates a missing release without creating it', () => {
+test('creates a release for a tag a maintainer pushed at the same commit', () => {
+  const api = createApi({ tags: { 'lastframe@1.2.3': RELEASE_SHA } });
+
+  createGithubRelease({ release: RELEASE, releaseSha: RELEASE_SHA, api, log() {} });
+
+  assert.equal(api.created.length, 1);
+});
+
+test('refuses a tag that points to another commit', () => {
+  const api = createApi({ tags: { 'lastframe@1.2.3': OTHER_SHA } });
+
+  assert.throws(
+    () => createGithubRelease({ release: RELEASE, releaseSha: RELEASE_SHA, api, log() {} }),
+    /points to/,
+  );
+  assert.equal(api.created.length, 0);
+});
+
+test('dry-run reports a missing release without creating it', () => {
   const api = createApi();
   const messages = [];
-  const plan = [
-    {
-      name: 'lastframe',
-      version: '1.2.3',
-      tag: 'lastframe@1.2.3',
-      prerelease: false,
-      notes: '- Safe release\n',
-    },
-  ];
 
-  createGithubReleases({
-    plan,
+  createGithubRelease({
+    release: RELEASE,
     releaseSha: RELEASE_SHA,
     api,
     dryRun: true,
-    log(message) {
-      messages.push(message);
-    },
+    log: (message) => messages.push(message),
   });
 
   assert.equal(api.created.length, 0);
   assert.deepEqual(messages, [`Would create release lastframe@1.2.3 at ${RELEASE_SHA}`]);
 });
 
-test('skips an existing release at the verified revision', () => {
+test('releases only published versions that have no release', () => {
   const api = createApi({
-    target: RELEASE_SHA,
-    release: {
-      tag_name: 'lastframe@1.2.3',
-      draft: false,
-      prerelease: false,
+    versions: ['0.0.0-stage', '1.2.2', '1.2.3'],
+    gitHeads: { '1.2.3': RELEASE_SHA },
+    releases: {
+      'lastframe@1.2.2': { tag_name: 'lastframe@1.2.2', draft: false, prerelease: false },
     },
   });
-  const plan = [
-    {
-      name: 'lastframe',
-      version: '1.2.3',
-      tag: 'lastframe@1.2.3',
-      prerelease: false,
-      notes: '- Safe release\n',
-    },
-  ];
 
-  createGithubReleases({ plan, releaseSha: RELEASE_SHA, api, log() {} });
+  const failures = releasePublishedVersions({ name: 'lastframe', api, git: createGit(), log() {} });
 
-  assert.equal(api.created.length, 0);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(api.created, [{ tag: 'lastframe@1.2.3', releaseSha: RELEASE_SHA }]);
 });
 
-test('rejects npm mismatches and conflicting tags', () => {
-  const plan = [
-    {
-      name: 'lastframe',
-      version: '1.2.3',
-      tag: 'lastframe@1.2.3',
-      prerelease: false,
-      notes: '- Safe release\n',
-    },
-  ];
-
-  assert.throws(
-    () =>
-      createGithubReleases({
-        plan,
-        releaseSha: RELEASE_SHA,
-        api: createApi({ publishedVersion: '1.2.2' }),
-        log() {},
-      }),
-    /npm does not contain/,
-  );
-  assert.throws(
-    () =>
-      createGithubReleases({
-        plan,
-        releaseSha: RELEASE_SHA,
-        api: createApi({ target: 'abcdef0123456789abcdef0123456789abcdef01' }),
-        log() {},
-      }),
-    /points to/,
-  );
-});
-
-const PUBLISH_PLAN = [
-  {
-    name: 'lastframe',
-    version: '1.2.3',
-    tag: 'lastframe@1.2.3',
-    prerelease: false,
-    notes: '- Safe release\n',
-  },
-];
-
-function apiWithPublishedVersions(versions) {
-  const api = createApi();
-  api.getPublishedVersion = () => versions.shift();
-  return api;
-}
-
-test('waits for a just-published version to appear on npm', () => {
-  const api = apiWithPublishedVersions([null, null, '1.2.3']);
-  const sleeps = [];
-
-  createGithubReleases({
-    plan: PUBLISH_PLAN,
-    releaseSha: RELEASE_SHA,
-    api,
-    log() {},
-    publishWait: { attempts: 5, delayMs: 10 },
-    sleep: (milliseconds) => sleeps.push(milliseconds),
+test('keeps releasing other versions when one fails', () => {
+  const api = createApi({
+    versions: ['1.2.2', '1.2.3'],
+    gitHeads: { '1.2.2': OTHER_SHA, '1.2.3': RELEASE_SHA },
   });
 
-  assert.deepEqual(sleeps, [10, 10]);
-  assert.equal(api.created.length, 1);
-});
+  const failures = releasePublishedVersions({ name: 'lastframe', api, git: createGit(), log() {} });
 
-test('gives up when npm never shows the published version', () => {
-  const api = apiWithPublishedVersions([null, null, null]);
-  const sleeps = [];
-
-  assert.throws(
-    () =>
-      createGithubReleases({
-        plan: PUBLISH_PLAN,
-        releaseSha: RELEASE_SHA,
-        api,
-        log() {},
-        publishWait: { attempts: 3, delayMs: 10 },
-        sleep: (milliseconds) => sleeps.push(milliseconds),
-      }),
-    /npm does not contain lastframe@1\.2\.3/,
+  assert.deepEqual(
+    failures.map(({ tag }) => tag),
+    ['lastframe@1.2.2'],
   );
-  assert.equal(sleeps.length, 2);
-  assert.equal(api.created.length, 0);
-});
-
-test('does not wait when npm reports a different version', () => {
-  const sleeps = [];
-
-  assert.throws(
-    () =>
-      createGithubReleases({
-        plan: PUBLISH_PLAN,
-        releaseSha: RELEASE_SHA,
-        api: apiWithPublishedVersions(['1.2.2']),
-        log() {},
-        publishWait: { attempts: 5, delayMs: 10 },
-        sleep: (milliseconds) => sleeps.push(milliseconds),
-      }),
-    /npm does not contain/,
-  );
-  assert.equal(sleeps.length, 0);
+  assert.deepEqual(api.created, [{ tag: 'lastframe@1.2.3', releaseSha: RELEASE_SHA }]);
 });

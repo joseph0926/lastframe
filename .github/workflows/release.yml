@@ -24,34 +24,45 @@ jobs:
     outputs:
       publish: ${{ steps.route.outputs.publish }}
     steps:
-      - name: Identify the merged pull request
+      # Stage only when the merged pull request itself changed the version: the
+      # maintainer's feature pull request (`pnpm run release:version`) or the
+      # Changesets "Version Packages" pull request. Comparing with the parent
+      # commit would miss a bump in an earlier commit of a rebase merge, and a
+      # version that is staged but not yet approved is not visible on npm.
+      - name: Decide whether the merged pull request releases a version
         id: route
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          pull_request="$(gh api \
+          pull_request_number="$(gh api \
             --header 'Accept: application/vnd.github+json' \
             "/repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/pulls" \
-            --jq '[.[] | select(.merged_at != null)] | sort_by(.merged_at) | reverse | .[0] // {}')"
-          head_ref="$(jq -r '.head.ref // ""' <<< "$pull_request")"
+            --jq '[.[] | select(.merged_at != null)] | sort_by(.merged_at) | reverse | .[0].number // ""')"
+          publish=false
 
-          if [[ "$head_ref" == "changeset-release/main" ]]; then
-            pull_request_number="$(jq -r '.number' <<< "$pull_request")"
-            package_manifests="$(gh api --paginate --slurp \
+          if [[ -n "$pull_request_number" ]]; then
+            manifest_patch="$(gh api --paginate --slurp \
               --header 'Accept: application/vnd.github+json' \
               "/repos/${GITHUB_REPOSITORY}/pulls/${pull_request_number}/files?per_page=100" \
-              | jq -c '[.[][] | select(.status != "removed") | .filename | select(test("^package\\.json$"))]')"
+              | jq -r '[.[][] | select(.filename == "package.json") | .patch // ""] | join("\n")')"
 
-            if ! jq -e 'length > 0' <<< "$package_manifests" > /dev/null; then
-              echo 'No package manifests changed in the release pull request' >&2
-              exit 1
+            if grep -Eq '^\+[[:space:]]*"version":' <<< "$manifest_patch"; then
+              manifest="$(gh api \
+                --header 'Accept: application/vnd.github.raw+json' \
+                "/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${HEAD_SHA}")"
+              name="$(jq -r '.name' <<< "$manifest")"
+              version="$(jq -r '.version' <<< "$manifest")"
+
+              if npm view "${name}@${version}" version > /dev/null 2>&1; then
+                echo "${name}@${version} is already on npm; nothing to stage." >> "$GITHUB_STEP_SUMMARY"
+              else
+                publish=true
+              fi
             fi
-
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
 
   version-pr:
     name: Update release pull request
@@ -124,8 +135,8 @@ jobs:
         run: pnpm run build
 
       # The trusted publisher only allows `npm stage publish`. The staged version
-      # goes live after a maintainer approves it on npmjs.com with 2FA; then run
-      # the "GitHub Release" workflow to tag it.
+      # goes live after a maintainer approves it on npmjs.com with 2FA; the
+      # "GitHub Release" workflow then tags the commit npm recorded for it.
       - name: Stage package for approval
         env:
           NPM_CONFIG_PROVENANCE: 'true'
@@ -143,6 +154,6 @@ jobs:
           {
             echo "### ${name}@${version} is staged"
             echo
-            echo "1. Approve it in the Staged Packages tab on npmjs.com (2FA required)."
-            echo "2. Run the **GitHub Release** workflow on main (leave release_sha empty)."
+            echo "Approve it in the Staged Packages tab on npmjs.com (2FA required)."
+            echo "The **GitHub Release** workflow tags it within about 30 minutes of approval."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,91 +1,14 @@
 const { spawnSync } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
 
 // The repository root is the only published package.
-const PACKAGE_NAME_PATTERN = /^lastframe$/;
+const PACKAGE_NAME = 'lastframe';
 const VERSION_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
-const PACKAGE_MANIFEST_PATTERN = /^package\.json$/;
-// The registry can answer 404 for a few seconds to minutes after `changeset publish`
-// succeeds, so the publish check polls instead of reading once.
-const DEFAULT_PUBLISH_WAIT = { attempts: 12, delayMs: 10_000 };
-
-function sleepSync(milliseconds) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}
-
-function parsePackageManifests(value) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 20_000) {
-    throw new Error('PACKAGE_MANIFESTS must be a non-empty JSON string');
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(value);
-  } catch (error) {
-    throw new Error('PACKAGE_MANIFESTS must contain valid JSON', { cause: error });
-  }
-
-  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 50) {
-    throw new Error('PACKAGE_MANIFESTS must contain between 1 and 50 paths');
-  }
-
-  const paths = new Set();
-
-  return parsed.map((manifestPath) => {
-    if (typeof manifestPath !== 'string' || !PACKAGE_MANIFEST_PATTERN.test(manifestPath)) {
-      throw new Error('PACKAGE_MANIFESTS contains an invalid path');
-    }
-
-    if (paths.has(manifestPath)) {
-      throw new Error(`PACKAGE_MANIFESTS contains duplicate path ${manifestPath}`);
-    }
-
-    paths.add(manifestPath);
-    return manifestPath;
-  });
-}
-
-function parsePublishedPackages(value) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 20_000) {
-    throw new Error('PUBLISHED_PACKAGES must be a non-empty JSON string');
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(value);
-  } catch (error) {
-    throw new Error('PUBLISHED_PACKAGES must contain valid JSON', { cause: error });
-  }
-
-  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 50) {
-    throw new Error('PUBLISHED_PACKAGES must contain between 1 and 50 packages');
-  }
-
-  const names = new Set();
-
-  return parsed.map((entry) => {
-    if (
-      entry === null ||
-      typeof entry !== 'object' ||
-      typeof entry.name !== 'string' ||
-      typeof entry.version !== 'string' ||
-      !PACKAGE_NAME_PATTERN.test(entry.name) ||
-      !VERSION_PATTERN.test(entry.version)
-    ) {
-      throw new Error('PUBLISHED_PACKAGES contains an invalid package');
-    }
-
-    if (names.has(entry.name)) {
-      throw new Error(`PUBLISHED_PACKAGES contains duplicate package ${entry.name}`);
-    }
-
-    names.add(entry.name);
-    return { name: entry.name, version: entry.version };
-  });
-}
+// npm keeps this version from the trusted publisher setup. It has no commit and
+// no changelog entry, so it never gets a release.
+const PLACEHOLDER_VERSIONS = new Set(['0.0.0-stage']);
+const WORKFLOWS_PATH = '.github/workflows';
 
 function extractReleaseNotes(changelog, version) {
   const lines = changelog.split(/\r?\n/);
@@ -113,68 +36,135 @@ function extractReleaseNotes(changelog, version) {
   return `${notes}\n`;
 }
 
-function publishedPackagesFromManifests(rootDir, manifestPaths) {
-  const packages = manifestPaths.map((manifestPath) => {
-    const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, manifestPath), 'utf8'));
-    return { name: manifest.name, version: manifest.version };
-  });
-
-  return parsePublishedPackages(JSON.stringify(packages));
+function releasableVersions(versions) {
+  return versions.filter(
+    (version) => VERSION_PATTERN.test(version) && !PLACEHOLDER_VERSIONS.has(version),
+  );
 }
 
-function createReleasePlan(rootDir, publishedPackages) {
-  const manifests = new Map();
-  const manifestPath = path.join(rootDir, 'package.json');
+/**
+ * Checks the commit npm recorded for a published version and builds its release.
+ * npm records the commit the package was built from, which is the revision the
+ * maintainer approved, not whatever main points to when this runs.
+ */
+function planRelease({ name, version, gitHead, git }) {
+  const tag = `${name}@${version}`;
 
-  if (fs.existsSync(manifestPath)) {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (typeof gitHead !== 'string' || !SHA_PATTERN.test(gitHead)) {
+    throw new Error(`npm records no commit for ${tag}`);
+  }
 
-    if (typeof manifest.name === 'string') {
-      manifests.set(manifest.name, { manifest, packageDir: rootDir });
+  if (!git.isAncestorOfHead(gitHead)) {
+    throw new Error(`Commit ${gitHead} of ${tag} is not on main`);
+  }
+
+  const manifest = JSON.parse(git.readFile(gitHead, 'package.json'));
+
+  if (manifest.name !== name || manifest.version !== version || manifest.private === true) {
+    throw new Error(`package.json at ${gitHead} does not describe ${tag}`);
+  }
+
+  // GITHUB_TOKEN has no `workflows` permission, and GitHub refuses to create a
+  // tag at a commit whose workflow files differ from main (403 "Resource not
+  // accessible by integration").
+  if (!git.workflowsMatchHead(gitHead)) {
+    throw new Error(
+      `Workflow files changed on main since ${gitHead}, so GITHUB_TOKEN cannot tag ${tag}. ` +
+        `Push the tag from a maintainer account (git tag ${tag} ${gitHead} && git push origin ${tag}); ` +
+        'the next run creates the release.',
+    );
+  }
+
+  return {
+    release: {
+      name,
+      version,
+      tag,
+      prerelease: version.includes('-'),
+      notes: extractReleaseNotes(git.readFile(gitHead, 'CHANGELOG.md'), version),
+    },
+    releaseSha: gitHead,
+  };
+}
+
+function validateRelease(release, planned) {
+  if (
+    release.tag_name !== planned.tag ||
+    release.draft !== false ||
+    release.prerelease !== planned.prerelease
+  ) {
+    throw new Error(`Release ${planned.tag} does not match the release plan`);
+  }
+}
+
+function createGithubRelease({ release, releaseSha, api, dryRun = false, log = console.log }) {
+  const existingTarget = api.getTagTarget(release.tag);
+
+  if (existingTarget !== null && existingTarget !== releaseSha) {
+    throw new Error(`Existing tag ${release.tag} points to ${existingTarget}, expected ${releaseSha}`);
+  }
+
+  if (dryRun) {
+    log(`Would create release ${release.tag} at ${releaseSha}`);
+    return;
+  }
+
+  api.createRelease(release, releaseSha);
+
+  const createdRelease = api.getRelease(release.tag);
+
+  if (createdRelease === null || api.getTagTarget(release.tag) !== releaseSha) {
+    throw new Error(`Failed to verify created release ${release.tag}`);
+  }
+
+  validateRelease(createdRelease, release);
+  log(`Created release ${release.tag} at ${releaseSha}`);
+}
+
+/**
+ * Creates a release for every published version that has none. A version that
+ * fails is reported and left for the next run; the others still go ahead.
+ */
+function releasePublishedVersions({ name, api, git, dryRun = false, log = console.log }) {
+  const failures = [];
+
+  for (const version of releasableVersions(api.getPublishedVersions(name))) {
+    const tag = `${name}@${version}`;
+
+    try {
+      if (api.getRelease(tag) !== null) {
+        continue;
+      }
+
+      const { release, releaseSha } = planRelease({
+        name,
+        version,
+        gitHead: api.getGitHead(name, version),
+        git,
+      });
+      createGithubRelease({ release, releaseSha, api, dryRun, log });
+    } catch (error) {
+      failures.push({ tag, error });
+      log(`Could not release ${tag}: ${error.message}`);
     }
   }
 
-  return publishedPackages.map(({ name, version }) => {
-    const found = manifests.get(name);
-
-    if (!found || found.manifest.private === true || found.manifest.version !== version) {
-      throw new Error(`Published package ${name}@${version} does not match the verified revision`);
-    }
-
-    const changelogPath = path.join(found.packageDir, 'CHANGELOG.md');
-
-    if (!fs.existsSync(changelogPath)) {
-      throw new Error(`Missing changelog for ${name}@${version}`);
-    }
-
-    return {
-      name,
-      version,
-      tag: `${name}@${version}`,
-      prerelease: version.includes('-'),
-      notes: extractReleaseNotes(fs.readFileSync(changelogPath, 'utf8'), version),
-    };
-  });
+  return failures;
 }
 
 function commandError(command, result) {
   const details = `${result.stderr || result.stdout || ''}`.trim();
   const error = new Error(`${command} failed${details ? `: ${details}` : ''}`);
   const statusMatch = details.match(/HTTP (\d{3})/);
-  const npmCodeMatch = details.match(/npm error code (\S+)/);
 
   if (statusMatch) {
     error.httpStatus = Number(statusMatch[1]);
   }
 
-  if (npmCodeMatch) {
-    error.npmCode = npmCodeMatch[1];
-  }
-
   return error;
 }
 
-function runCommand(command, args, input) {
+function spawn(command, args, input) {
   const result = spawnSync(command, args, {
     encoding: 'utf8',
     input,
@@ -185,11 +175,46 @@ function runCommand(command, args, input) {
     throw result.error;
   }
 
+  return result;
+}
+
+function runCommand(command, args, input) {
+  const result = spawn(command, args, input);
+
   if (result.status !== 0) {
     throw commandError(`${command} ${args.join(' ')}`, result);
   }
 
   return result.stdout.trim();
+}
+
+/** Runs a git command whose exit status 0 or 1 is the answer. */
+function gitCondition(args) {
+  const result = spawn('git', args);
+
+  if (result.status === 0 || result.status === 1) {
+    return result.status === 0;
+  }
+
+  throw commandError(`git ${args.join(' ')}`, result);
+}
+
+function createGit() {
+  return {
+    isAncestorOfHead(sha) {
+      return gitCondition(['merge-base', '--is-ancestor', sha, 'HEAD']);
+    },
+    readFile(sha, filePath) {
+      return runCommand('git', ['show', `${sha}:${filePath}`]);
+    },
+    workflowsMatchHead(sha) {
+      return gitCondition(['diff', '--quiet', sha, 'HEAD', '--', WORKFLOWS_PATH]);
+    },
+  };
+}
+
+function parseNpmJson(output) {
+  return output === '' ? null : JSON.parse(output);
 }
 
 function createCliApi(repository) {
@@ -249,17 +274,13 @@ function createCliApi(repository) {
   }
 
   return {
-    /** Returns null while the registry does not show the version yet. */
-    getPublishedVersion(name, version) {
-      try {
-        const output = runCommand('npm', ['view', `${name}@${version}`, 'version', '--json']);
-        return JSON.parse(output);
-      } catch (error) {
-        if (error.npmCode === 'E404') {
-          return null;
-        }
-        throw error;
-      }
+    getPublishedVersions(name) {
+      const versions = parseNpmJson(runCommand('npm', ['view', name, 'versions', '--json']));
+      // npm prints a bare string when the package has a single version.
+      return Array.isArray(versions) ? versions : [versions];
+    },
+    getGitHead(name, version) {
+      return parseNpmJson(runCommand('npm', ['view', `${name}@${version}`, 'gitHead', '--json']));
     },
     getRelease(tag) {
       return optionalRequest(`repos/${repository}/releases/tags/${encodeURIComponent(tag)}`);
@@ -279,111 +300,23 @@ function createCliApi(repository) {
   };
 }
 
-function validateExistingRelease(release, planned) {
-  if (
-    release.tag_name !== planned.tag ||
-    release.draft !== false ||
-    release.prerelease !== planned.prerelease
-  ) {
-    throw new Error(`Existing release ${planned.tag} does not match the release plan`);
-  }
-}
-
-function waitForPublishedVersion(api, planned, { publishWait, sleep, log }) {
-  for (let attempt = 1; attempt <= publishWait.attempts; attempt += 1) {
-    const publishedVersion = api.getPublishedVersion(planned.name, planned.version);
-
-    if (publishedVersion === planned.version) {
-      return;
-    }
-
-    // A different version is a real mismatch, not a propagation delay.
-    if (publishedVersion !== null || attempt === publishWait.attempts) {
-      break;
-    }
-
-    log(
-      `npm does not show ${planned.name}@${planned.version} yet; retrying in ${publishWait.delayMs} ms (${attempt}/${publishWait.attempts})`,
-    );
-    sleep(publishWait.delayMs);
-  }
-
-  throw new Error(`npm does not contain ${planned.name}@${planned.version}`);
-}
-
-function createGithubReleases({
-  plan,
-  releaseSha,
-  api,
-  dryRun = false,
-  log = console.log,
-  publishWait = DEFAULT_PUBLISH_WAIT,
-  sleep = sleepSync,
-}) {
-  if (!SHA_PATTERN.test(releaseSha)) {
-    throw new Error('RELEASE_SHA must be a full lowercase commit SHA');
-  }
-
-  for (const planned of plan) {
-    waitForPublishedVersion(api, planned, { publishWait, sleep, log });
-
-    const existingRelease = api.getRelease(planned.tag);
-    const existingTarget = api.getTagTarget(planned.tag);
-
-    if (existingTarget !== null && existingTarget !== releaseSha) {
-      throw new Error(
-        `Existing tag ${planned.tag} points to ${existingTarget}, expected ${releaseSha}`,
-      );
-    }
-
-    if (existingRelease !== null) {
-      if (existingTarget === null) {
-        throw new Error(`Existing release ${planned.tag} has no matching tag`);
-      }
-
-      validateExistingRelease(existingRelease, planned);
-      log(`Release ${planned.tag} already exists at the verified revision`);
-      continue;
-    }
-
-    if (dryRun) {
-      log(`Would create release ${planned.tag} at ${releaseSha}`);
-      continue;
-    }
-
-    api.createRelease(planned, releaseSha);
-
-    const createdRelease = api.getRelease(planned.tag);
-    const createdTarget = api.getTagTarget(planned.tag);
-
-    if (createdRelease === null || createdTarget !== releaseSha) {
-      throw new Error(`Failed to verify created release ${planned.tag}`);
-    }
-
-    validateExistingRelease(createdRelease, planned);
-    log(`Created release ${planned.tag}`);
-  }
-}
-
 function main() {
   const repository = process.env.GITHUB_REPOSITORY;
-  const releaseSha = process.env.RELEASE_SHA;
 
   if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     throw new Error('GITHUB_REPOSITORY is invalid');
   }
 
-  const manifestPaths = parsePackageManifests(process.env.PACKAGE_MANIFESTS);
-  const publishedPackages = publishedPackagesFromManifests(process.cwd(), manifestPaths);
-  const plan = createReleasePlan(process.cwd(), publishedPackages);
-  const api = createCliApi(repository);
-
-  createGithubReleases({
-    plan,
-    releaseSha,
-    api,
+  const failures = releasePublishedVersions({
+    name: PACKAGE_NAME,
+    api: createCliApi(repository),
+    git: createGit(),
     dryRun: process.env.RELEASE_DRY_RUN === 'true',
   });
+
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 if (require.main === module) {
@@ -391,10 +324,9 @@ if (require.main === module) {
 }
 
 module.exports = {
-  createGithubReleases,
-  createReleasePlan,
+  createGithubRelease,
   extractReleaseNotes,
-  parsePackageManifests,
-  parsePublishedPackages,
-  publishedPackagesFromManifests,
+  planRelease,
+  releasableVersions,
+  releasePublishedVersions,
 };
