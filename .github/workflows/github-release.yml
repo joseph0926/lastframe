@@ -1,19 +1,17 @@
 name: GitHub Release
 
-# Run after approving a staged version on npmjs.com. The script waits until npm
-# shows the version, then creates the `lastframe@<version>` tag and release.
-#
-# Leave release_sha empty to tag the current main commit. GITHUB_TOKEN cannot
-# create a tag on an older commit whose workflow files differ from main (the API
-# answers 403), so only pass a SHA when no workflow changed since it.
+# Creates the `lastframe@<version>` tag and release for every version on npm
+# that has none, at the commit npm recorded for it (`gitHead`). A staged version
+# appears on npm only after a maintainer approves it on npmjs.com, and npm sends
+# no event for that, so the schedule picks it up. GitHub may delay scheduled runs
+# and turns them off after 60 days without activity in the repository; run this
+# workflow by hand in either case.
 on:
+  schedule:
+    - cron: '23,53 * * * *'
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      release_sha:
-        description: Commit to tag. Empty means the current main commit.
-        required: false
-        default: ''
-        type: string
 
 permissions:
   contents: read
@@ -24,15 +22,18 @@ concurrency:
 
 jobs:
   github-release:
-    name: Create GitHub release
+    name: Create GitHub releases
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Checkout release revision
+      # Full history: the script reads package.json and CHANGELOG.md at each
+      # recorded commit and checks that the commit is on main.
+      - name: Checkout main
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: ${{ inputs.release_sha || github.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
@@ -42,9 +43,7 @@ jobs:
           check-latest: true
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Create tag and release
+      - name: Create missing tags and releases
         run: node .github/scripts/create-github-releases.cjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PACKAGE_MANIFESTS: '["package.json"]'
-          RELEASE_SHA: ${{ inputs.release_sha || github.sha }}
