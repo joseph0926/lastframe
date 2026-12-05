@@ -44,7 +44,8 @@
 
 - [ ] **릴리스에서 사람이 하는 단계를 npm 승인 하나로 줄이기.** 2026-12-05 등록. 지금은 "Version Packages" PR 머지, npmjs.com 승인, GitHub Release 수동 실행의 세 단계가 사람 몫이고, 마지막 단계를 잊어 0.2.1과 0.2.2의 태그가 늦게 붙거나 빠졌다.
   - 2026-12-05 구현. `release.yml`은 머지된 PR의 `package.json` 변경에 `version` 줄이 있고 그 버전이 npm에 없으면 stage한다(기능 PR에서 `pnpm run release:version`을 실행하면 버전 PR 없이 릴리스된다). `github-release.yml`은 30분마다, main 푸시 때와 수동으로 실행되어 릴리스가 없는 npm 버전을 npm에 기록된 커밋(`gitHead`)에 태그한다. 그 커밋이 main에 있고 `package.json`이 같은 버전을 가리킬 때만 만들며, workflow 파일이 main과 달라 `GITHUB_TOKEN`으로 태그할 수 없으면 수동 명령을 남기고 다른 버전은 계속 처리한다. 릴리스 스크립트 단위 테스트 12개는 각 검사를 빼면 실패하는 것을 확인했다. 실제 npm과 GitHub 상태로 모의 실행하자 `lastframe@0.2.2`만 `8f86cd9`에 만들 대상으로 나왔고, 지난 PR 4개의 머지 커밋으로 분기 판단을 재현하자 버전 PR은 "이미 npm에 있음", 기능 PR은 stage하지 않음으로 나왔다.
-  - 확인하지 않은 것: 머지 뒤 실제 stage와 예약 실행의 태그 생성, npm 계정에 CI 밖의 게시 경로(게시 권한이 있는 장기 토큰 등)가 없어 승인이 유일한 공개 관문인지(관리자가 npmjs.com에서 확인).
+  - 2026-12-05 관리자가 npmjs.com에서 CI 밖의 게시 경로(게시 권한이 있는 장기 토큰 등)가 없음을 확인했다. 머지 전 기존 GitHub Release 워크플로로 `lastframe@0.2.2`를 `8f86cd9`(npm `gitHead`와 같음)에 태그했다.
+  - 확인하지 않은 것: 머지 뒤 실제 stage와 예약 실행의 태그 생성.
 
 ## 2026-12-05 완료한 일
 
