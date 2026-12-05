@@ -20,6 +20,8 @@ const COPY_SRC = /^data:image\/(?:png|jpeg);base64,/;
 export interface ImageCandidate {
   live: HTMLImageElement;
   clone: HTMLImageElement;
+  /** The source the clone was taken with. */
+  source: string;
   /** Displayed size in CSS pixels. */
   width: number;
   height: number;
@@ -36,9 +38,12 @@ const NO_OFFSET: Offset = { x: 0, y: 0 };
 /** Reused across captures, so a capture on `pagehide` mostly skips encoding. */
 let cacheScope: string | null = null;
 let copies = new WeakMap<HTMLImageElement, { key: string; src: string | null }>();
+/** Changes whenever the cached copies are dropped, so a capture in progress can tell. */
+let copiesGeneration = 0;
 
 export function clearImageCopies(): void {
   copies = new WeakMap();
+  copiesGeneration += 1;
 }
 
 function forgetLoadedImage(this: HTMLImageElement): void {
@@ -157,6 +162,10 @@ function isLoaded(image: HTMLImageElement): boolean {
   return image.complete && image.naturalWidth > 0 && image.naturalHeight > 0;
 }
 
+function currentSource(image: HTMLImageElement): string {
+  return image.currentSrc || image.src;
+}
+
 /**
  * Replaces images outside the frame's visible area with placeholders and returns
  * the loaded images inside it, in document order.
@@ -192,7 +201,13 @@ export function prepareImages(
     if (rect.width <= 0 || rect.height <= 0 || (!layoutMayShift && !offset.sticky && outside)) {
       replaceWithPlaceholder(image, live);
     } else if (isLoaded(live)) {
-      candidates.push({ live, clone: image, width: rect.width, height: rect.height });
+      candidates.push({
+        live,
+        clone: image,
+        source: currentSource(live),
+        width: rect.width,
+        height: rect.height,
+      });
     }
   }
   return candidates;
@@ -224,25 +239,77 @@ function encode(image: HTMLImageElement, width: number, height: number): string 
   }
 }
 
+interface CopyRequest {
+  key: string;
+  width: number;
+  height: number;
+}
+
 /**
  * The copy keeps the image's aspect ratio and is just large enough to cover the
  * displayed box at one image pixel per CSS pixel, so `object-fit` still works.
  * It is never larger than the original.
+ *
+ * Returns `null` when the image no longer shows what the clone was taken with.
  */
-function readCopy(candidate: ImageCandidate): string | null {
-  const { live, width, height } = candidate;
+function copyRequest(candidate: ImageCandidate): CopyRequest | null {
+  const { live, source, width, height } = candidate;
+  if (!isLoaded(live) || currentSource(live) !== source) return null;
   const scale = Math.min(1, Math.max(width / live.naturalWidth, height / live.naturalHeight));
   const copyWidth = Math.max(1, Math.round(live.naturalWidth * scale));
   const copyHeight = Math.max(1, Math.round(live.naturalHeight * scale));
-  const key = `${live.currentSrc || live.src} ${copyWidth}x${copyHeight}`;
+  return { key: `${source} ${copyWidth}x${copyHeight}`, width: copyWidth, height: copyHeight };
+}
+
+function needsEncoding(candidate: ImageCandidate): boolean {
+  const request = copyRequest(candidate);
+  return request !== null && copies.get(candidate.live)?.key !== request.key;
+}
+
+function readCopy(candidate: ImageCandidate): string | null {
+  const request = copyRequest(candidate);
+  if (!request) return null;
+  const { live } = candidate;
   const cached = copies.get(live);
-  if (cached?.key === key) return cached.src;
-  const src = encode(live, copyWidth, copyHeight);
+  if (cached?.key === request.key) return cached.src;
+  const src = encode(live, request.width, request.height);
   // The same element can load fresh pixels from the same URL.
   live.addEventListener('load', forgetLoadedImage);
   live.addEventListener('error', forgetLoadedImage);
-  copies.set(live, { key, src });
+  copies.set(live, { key: request.key, src });
   return src;
+}
+
+/**
+ * Replaces each candidate with its copy while the copies fit in `budget` bytes.
+ * Pauses (yields) before each image it has to encode, so a caller can let the page
+ * run in between. Returns the number of copies.
+ */
+function* fillCopies(
+  candidates: ImageCandidate[],
+  budget: number,
+  scope: string | null,
+): Generator<void, number, void> {
+  if (cacheScope !== scope) {
+    clearImageCopies();
+    cacheScope = scope;
+  }
+  // Include the space, equals sign and two JSON-escaped quotes in frameBytes.
+  const overhead = COPY_ATTRIBUTE.length + 6;
+  let remaining = budget;
+  let copied = 0;
+  for (const candidate of candidates) {
+    if (remaining <= overhead) break;
+    if (needsEncoding(candidate)) yield;
+    const src = readCopy(candidate);
+    if (!src) continue;
+    const cost = src.length + overhead;
+    if (cost > remaining) continue;
+    remaining -= cost;
+    candidate.clone.setAttribute(COPY_ATTRIBUTE, src);
+    copied += 1;
+  }
+  return copied;
 }
 
 /**
@@ -255,23 +322,37 @@ export function copyImages(
   budget: number,
   scope: string | null,
 ): number {
-  if (cacheScope !== scope) {
-    clearImageCopies();
-    cacheScope = scope;
+  const steps = fillCopies(candidates, budget, scope);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Like {@link copyImages}, but encodes one image per task. Drawing a large original
+ * can take tens of milliseconds, and doing all of them in one loop blocks input.
+ *
+ * Resolves to `null`, leaving the clone partly changed, when `wanted()` turns false
+ * or the cached copies are dropped (scope change, `clearFrames`) in between.
+ */
+export async function copyImagesGradually(
+  candidates: ImageCandidate[],
+  budget: number,
+  scope: string | null,
+  wanted: () => boolean,
+): Promise<number | null> {
+  const steps = fillCopies(candidates, budget, scope);
+  let step = steps.next();
+  // Read after the first step, which may itself drop the copies of another scope.
+  const generation = copiesGeneration;
+  while (!step.done) {
+    await nextTask();
+    if (!wanted() || copiesGeneration !== generation) return null;
+    step = steps.next();
   }
-  // Include the space, equals sign and two JSON-escaped quotes in frameBytes.
-  const overhead = COPY_ATTRIBUTE.length + 6;
-  let remaining = budget;
-  let copied = 0;
-  for (const candidate of candidates) {
-    if (remaining <= overhead) break;
-    const src = readCopy(candidate);
-    if (!src) continue;
-    const cost = src.length + overhead;
-    if (cost > remaining) continue;
-    remaining -= cost;
-    candidate.clone.setAttribute(COPY_ATTRIBUTE, src);
-    copied += 1;
-  }
-  return copied;
+  return step.value;
 }

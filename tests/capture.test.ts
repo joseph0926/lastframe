@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { boot } from '../src/boot';
-import { capture, onCapture, startCapture } from '../src/capture';
+import { capture, onCapture, startCapture, stopCapture } from '../src/capture';
 import { getChannel } from '../src/channel';
 import { setScope } from '../src/scope';
 import { navigate, putRawFrame, readAllFrames, renderApp, startLiveApp } from './helpers';
@@ -131,6 +131,24 @@ describe('capture', () => {
     const [frame] = await readAllFrames();
 
     expect(frame.html).toBe('<div id="app"><main>Vue app</main></div>');
+  });
+  it('keeps a newer frame of the same route that another tab stored meanwhile', async () => {
+    await startLiveApp({ routes: ['/'] }, '<main>Inbox</main>');
+    // Stop idle capture so it cannot replace the frame edited below.
+    stopCapture();
+    await capture();
+    const [frame] = await readAllFrames();
+    await putRawFrame({
+      ...frame,
+      html: '<main>Newer</main>',
+      capturedAt: frame.capturedAt + 60_000,
+    });
+    document.querySelector('main')!.textContent = 'Older';
+
+    expect(await capture()).toBeNull();
+
+    const [stored] = await readAllFrames();
+    expect(stored.html).toContain('Newer');
   });
 });
 
