@@ -12,8 +12,8 @@ import { debug, warn } from './log';
 import { applyMask, measureMedia, needsMediaSizes, removeExcluded, type MediaSize } from './mask';
 import { matchRoute, maskSignature } from './policy';
 import { isEventHandlerAttribute } from './sanitize';
-import { readScope } from './scope';
-import { deleteLegacyDatabase, openDB, pruneFrames, writeFrame } from './storage';
+import { adoptStoredScope, isPageScope, readScope } from './scope';
+import { deleteLegacyDatabase, openDB, pruneFrames, readClearMark, writeFrame } from './storage';
 
 export type CapturedFrame = Pick<Frame, 'route' | 'capturedAt'> & { bytes: number };
 
@@ -42,6 +42,8 @@ const SHELL_PROPERTIES = [
 const listeners = new Set<CaptureListener>();
 let captureRoot: Element | null = null;
 let dbPromise: Promise<IDBDatabase> | null = null;
+/** The open connection of `dbPromise`, for reads that must start synchronously. */
+let connection: IDBDatabase | null = null;
 let stopListening: (() => void) | null = null;
 let captureCount = 0;
 /**
@@ -56,9 +58,11 @@ function getDB(): Promise<IDBDatabase> {
     const opening = openDB().then((db) => {
       const forget = () => {
         if (dbPromise === opening) dbPromise = null;
+        if (connection === db) connection = null;
       };
       db.addEventListener('close', forget);
       db.addEventListener('versionchange', forget);
+      if (dbPromise === opening) connection = db;
       return db;
     });
     opening.catch(() => {
@@ -147,19 +151,22 @@ function prepareRoot(
  * Resolves to `null` when the page is not eligible: the app has not called
  * `ready()`, the route is not in the policy, or the frame is too large. It also
  * resolves to `null` when another tab has meanwhile stored a newer frame of the
- * same route, which is kept.
+ * same route, which is kept, cleared the frames, or changed the scope.
  */
 export function capture(): Promise<CapturedFrame | null> {
   return captureFrame(false);
 }
 
 /**
- * With `gradual`, images are copied one per task, and the capture is dropped when
- * a later capture of the same frame starts, the scope changes, or capturing stops
- * before it is written. Without it, the frame is taken in one go, as `pagehide`
- * requires.
+ * Any capture is dropped when, before it is written, the scope changes or the
+ * frames are cleared in any tab. With `gradual`, images are copied one per task,
+ * and the capture is also dropped when a later capture of the same frame starts or
+ * capturing stops. Without it, the frame is taken in one go, as `pagehide` requires.
  */
 async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
+  // An idle capture can wait for the connection, so it reads the clear mark before
+  // cloning the page even right after `ready()`.
+  if (gradual && !connection) await getDB().catch(() => {});
   const channel = getChannel();
   const policy = channel.policy;
   if (channel.status !== 'live' || !policy) return null;
@@ -175,10 +182,20 @@ async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
   }
 
   const scope = readScope();
+  if (!isPageScope(scope)) {
+    debug(`Another tab changed the scope; ${route} still shows the previous one, not captured`);
+    return null;
+  }
+  // Read before the page is cloned, so a clear in any tab ordered after this read
+  // stops the frame from being written. A hide or `pagehide` capture before the
+  // connection is open reads it a moment after the clone instead.
+  const clearMark = connection ? readClearMark(connection) : getDB().then(readClearMark);
+  clearMark.catch(() => {});
+  const unchanged = () => readScope() === scope;
   const key = frameKey(scope, route);
   const id = ++captureCount;
   latestCaptures.set(key, id);
-  const current = () => latestCaptures.get(key) === id && readScope() === scope;
+  const wanted = gradual ? () => latestCaptures.get(key) === id && unchanged() : unchanged;
   let frame: Frame;
   let bytes: number;
   try {
@@ -202,7 +219,7 @@ async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
       // Copies get the room the rest of the frame leaves under maxBytes.
       const budget = policy.maxBytes - bytes;
       const copied = gradual
-        ? await copyImagesGradually(images, budget, scope, current)
+        ? await copyImagesGradually(images, budget, scope, wanted)
         : copyImages(images, budget, scope);
       if (copied === null) return null;
       if (copied > 0) {
@@ -223,12 +240,10 @@ async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
   }
 
   try {
-    const db = await getDB();
-    if (gradual && !current()) return null;
-    if (!(await writeFrame(db, frame))) {
-      debug(`Kept a newer frame for ${route} stored by another tab`);
-      return null;
-    }
+    const result = await writeFrame(await getDB(), frame, await clearMark, wanted);
+    if (result === 'kept-newer') debug(`Kept a newer frame for ${route} stored by another tab`);
+    if (result === 'cleared') debug(`Frames were cleared while ${route} was captured; skipped`);
+    if (result !== 'written') return null;
   } catch (error) {
     warn(`Failed to store the frame for ${route}`, error);
     return null;
@@ -271,6 +286,7 @@ type IdleWindow = Window & {
 export function startCapture(root?: Element | null): void {
   if (root) captureRoot = root;
   if (stopListening) return;
+  adoptStoredScope();
 
   const idleWindow = window as IdleWindow;
   let inFlight: Promise<unknown> | null = null;
@@ -329,6 +345,7 @@ export async function resetCapture(): Promise<void> {
   listeners.clear();
   const pending = dbPromise;
   dbPromise = null;
+  connection = null;
   try {
     (await pending)?.close();
   } catch {}

@@ -1,10 +1,11 @@
+import { onTestFinished } from 'vitest';
 import { boot } from '../src/boot';
 import { resetCapture } from '../src/capture';
 import { resetChannel } from '../src/channel';
 import type { Frame } from '../src/frame';
 import type { LastframePolicy } from '../src/policy';
 import { ready } from '../src/ready';
-import { openDB } from '../src/storage';
+import { clearFrameStore, openDB } from '../src/storage';
 
 export function navigate(pathname: string): void {
   window.history.replaceState(null, '', pathname);
@@ -35,17 +36,42 @@ export async function reload(): Promise<void> {
   document.body.innerHTML = '<div id="root"></div>';
 }
 
+/** Every stored frame, without the clear mark record that shares the store. */
 export async function readAllFrames(): Promise<Frame[]> {
   const db = await openDB();
   try {
     return await new Promise((resolve, reject) => {
       const request = db.transaction('frames', 'readonly').objectStore('frames').getAll();
-      request.onsuccess = () => resolve(request.result as Frame[]);
+      request.onsuccess = () => {
+        const records = request.result as Array<{ key: string }>;
+        resolve(records.filter((record) => record.key.includes('|')) as Frame[]);
+      };
       request.onerror = () => reject(request.error ?? new Error('getAll failed'));
     });
   } finally {
     db.close();
   }
+}
+
+/**
+ * Another tab with its connection already open, so its transactions start the
+ * moment they are called, ordered against this page's as in the browser.
+ */
+export async function openAnotherTab() {
+  const db = await openDB();
+  onTestFinished(() => db.close());
+  return {
+    /** What `clearFrames()` does to storage. Unlike a clear in this tab, image copies stay. */
+    clearFrames: () => clearFrameStore(db),
+    /** What `clearFrames()` of Lastframe 0.2.2 and earlier does: it only empties the store. */
+    emptyStore: () =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('frames', 'readwrite');
+        tx.objectStore('frames').clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('clear failed'));
+      }),
+  };
 }
 
 export async function putRawFrame(value: unknown): Promise<void> {

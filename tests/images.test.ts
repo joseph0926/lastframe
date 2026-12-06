@@ -4,7 +4,14 @@ import { capture, onCapture } from '../src/capture';
 import { COPY_ATTRIBUTE } from '../src/image-copy';
 import { PLACEHOLDER_SRC } from '../src/images';
 import type { LastframePolicy } from '../src/policy';
-import { overlayShadow, putRawFrame, readAllFrames, reload, startLiveApp } from './helpers';
+import {
+  openAnotherTab,
+  overlayShadow,
+  putRawFrame,
+  readAllFrames,
+  reload,
+  startLiveApp,
+} from './helpers';
 
 /**
  * jsdom has no layout, no image decoding, and no canvas, so each test states where
@@ -260,6 +267,9 @@ describe('idle capture', () => {
   async function startWithTwoPhotos(routes = ['/']): Promise<() => void> {
     const runIdle = holdIdleCallback();
     await startLiveApp({ routes }, twoPhotos);
+    // Opens to one database complete in request order, so once this read is done,
+    // the connection `ready()` requested is open, as it is when idle time comes.
+    await readAllFrames();
     layOut('.a', {});
     layOut('.b', { left: 120 });
     return runIdle;
@@ -319,6 +329,35 @@ describe('idle capture', () => {
     await settle();
 
     expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('stores nothing when another tab clears frames meanwhile', async () => {
+    fakeCanvas();
+    const other = await openAnotherTab();
+    const runIdle = await startWithTwoPhotos();
+
+    runIdle();
+    await other.clearFrames();
+    await settle();
+
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('never stores the screen from before a clear when idle time comes before storage opens', async () => {
+    fakeCanvas();
+    const other = await openAnotherTab();
+    const runIdle = holdIdleCallback();
+    await startLiveApp({ routes: ['/'] }, twoPhotos);
+    layOut('.a', {});
+    layOut('.b', { left: 120 });
+
+    runIdle();
+    document.querySelector('.text')!.textContent = 'Signed out';
+    await other.clearFrames();
+    await settle();
+
+    const frames = await readAllFrames();
+    expect(frames.every(({ html }) => html.includes('Signed out'))).toBe(true);
   });
 
   it('keeps going when a route outside the policy is captured meanwhile', async () => {
