@@ -3,7 +3,14 @@ import { boot } from '../src/boot';
 import { capture, onCapture, startCapture, stopCapture } from '../src/capture';
 import { getChannel } from '../src/channel';
 import { setScope } from '../src/scope';
-import { navigate, putRawFrame, readAllFrames, renderApp, startLiveApp } from './helpers';
+import {
+  navigate,
+  openAnotherTab,
+  putRawFrame,
+  readAllFrames,
+  renderApp,
+  startLiveApp,
+} from './helpers';
 
 describe('capture', () => {
   it('does nothing until the app calls ready()', async () => {
@@ -208,6 +215,69 @@ describe('sign-out', () => {
     await clearFrames();
 
     expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('stores nothing when another tab clears frames while a capture is being written', async () => {
+    const other = await openAnotherTab();
+    await startLiveApp({ routes: ['/'] }, '<main>Inbox</main>');
+    await capture();
+
+    const pending = capture();
+    await other.clearFrames();
+
+    expect(await pending).toBeNull();
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('notices a second clear that starts after a capture', async () => {
+    const other = await openAnotherTab();
+    await startLiveApp({ routes: ['/'] }, '<main>Inbox</main>');
+    await capture();
+    await other.clearFrames();
+
+    const pending = capture();
+    await other.clearFrames();
+
+    expect(await pending).toBeNull();
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('notices a clear by an older version that only empties the store', async () => {
+    const other = await openAnotherTab();
+    await startLiveApp({ routes: ['/'] }, '<main>Inbox</main>');
+    await capture();
+
+    const pending = capture();
+    await other.emptyStore();
+
+    expect(await pending).toBeNull();
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it("keeps the previous user's screen out of storage after another tab signs out", async () => {
+    const other = await openAnotherTab();
+    setScope('alice');
+    await startLiveApp({ routes: ['/'] }, '<main>Alice inbox</main>');
+
+    window.localStorage.removeItem('lastframe:scope');
+    await other.clearFrames();
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(await capture()).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await readAllFrames()).toEqual([]);
+  });
+
+  it('captures again once this tab sets the scope after another tab changed it', async () => {
+    setScope('alice');
+    await startLiveApp({ routes: ['/'] }, '<main>Alice inbox</main>');
+    window.localStorage.setItem('lastframe:scope', 'bob');
+
+    setScope('bob');
+
+    expect(await capture()).toMatchObject({ route: '/' });
+    const [frame] = await readAllFrames();
+    expect(frame).toMatchObject({ scope: 'bob' });
   });
 
   it('setScope(null) forgets the scope', () => {

@@ -177,6 +177,8 @@ A frame is a copy of what was on screen. Decide what is allowed to be copied.
   await clearFrames();
   ```
 
+  Other open tabs never store the previous user's screen: a capture in progress is dropped when frames are cleared, and a tab whose scope was changed elsewhere stops capturing until it calls `setScope()` itself or reloads.
+
 - **Version frames** with `version` so a deploy never replays an old UI.
 - The overlay is sanitized on restore: scripts, frames, event handlers, links, form targets, and executable URLs are removed. It is marked `inert` and `aria-hidden`, and it swallows pointer events.
 - With `images: 'copy'`, the pixels of unmasked images are stored in the frame and kept until the frame expires (`ttl`) or is deleted. Use `images: 'url'` to store only URLs; frames that already hold copies are then discarded.
