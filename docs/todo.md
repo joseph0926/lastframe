@@ -8,7 +8,17 @@
 
 ## 열린 일
 
-- [ ] **다른 출처 이미지의 픽셀을 읽을 수 없을 때의 처리 정하기.** 2026-12-03 등록. 0.2.0의 `images: 'copy'`는 페이지가 픽셀을 읽을 수 없는 이미지의 주소를 그대로 저장한다(`src/images.ts`의 `encode`가 `null`을 반환). 그런 이미지는 저장 화면을 그릴 때 원본을 다시 요청하고 해독하므로, 0.1.0에서 본 비용과 문제가 그대로 남는다.
+- [ ] **릴리스에서 사람이 하는 단계를 npm 승인 하나로 줄이기.** 2026-12-05 등록. 지금은 "Version Packages" PR 머지, npmjs.com 승인, GitHub Release 수동 실행의 세 단계가 사람 몫이고, 마지막 단계를 잊어 0.2.1과 0.2.2의 태그가 늦게 붙거나 빠졌다.
+  - 2026-12-05 구현. `release.yml`은 머지된 PR의 `package.json` 변경에 `version` 줄이 있고 그 버전이 npm에 없으면 stage한다(기능 PR에서 `pnpm run release:version`을 실행하면 버전 PR 없이 릴리스된다). `github-release.yml`은 30분마다, main 푸시 때와 수동으로 실행되어 릴리스가 없는 npm 버전을 npm에 기록된 커밋(`gitHead`)에 태그한다. 그 커밋이 main에 있고 `package.json`이 같은 버전을 가리킬 때만 만들며, workflow 파일이 main과 달라 `GITHUB_TOKEN`으로 태그할 수 없으면 수동 명령을 남기고 다른 버전은 계속 처리한다. 릴리스 스크립트 단위 테스트 12개는 각 검사를 빼면 실패하는 것을 확인했다. 실제 npm과 GitHub 상태로 모의 실행하자 `lastframe@0.2.2`만 `8f86cd9`에 만들 대상으로 나왔고, 지난 PR 4개의 머지 커밋으로 분기 판단을 재현하자 버전 PR은 "이미 npm에 있음", 기능 PR은 stage하지 않음으로 나왔다.
+  - 2026-12-05 관리자가 npmjs.com에서 CI 밖의 게시 경로(게시 권한이 있는 장기 토큰 등)가 없음을 확인했다. 머지 전 기존 GitHub Release 워크플로로 `lastframe@0.2.2`를 `8f86cd9`(npm `gitHead`와 같음)에 태그했다.
+  - 2026-12-06 확인. 머지 뒤 Release 워크플로가 돌아 버전을 바꾸지 않은 PR이라 stage하지 않았고, GitHub Release 예약 실행은 두 번 성공했다. 30분마다 도는 설정이지만 머지 뒤 약 17시간 동안 예약 실행은 두 번뿐이어서, 승인 뒤 태그가 몇 시간 늦게 붙을 수 있다.
+  - 확인하지 않은 것: 실제 stage와 예약 실행의 태그 생성.
+
+## 2026-12-07 완료한 일
+
+- [x] **다른 출처 이미지의 픽셀을 읽을 수 없을 때의 처리 정하기.** 2026-12-03 등록. 0.2.0의 `images: 'copy'`는 페이지가 픽셀을 읽을 수 없는 이미지의 주소를 그대로 저장한다(`src/images.ts`의 `encode`가 `null`을 반환). 그런 이미지는 저장 화면을 그릴 때 원본을 다시 요청하고 해독하므로, 0.1.0에서 본 비용과 문제가 그대로 남는다.
+  - 2026-12-07 결정. 화면에 보이는 이미지를 복사할 수 없으면 원래 주소를 저장하고 나머지 화면을 계속 캡처한다. 사본을 만들기 위한 재요청은 하지 않는다. 서버가 앱 출처의 읽기를 허용하고 인증 정보 없이 이미지를 제공할 때만 앱이 처음부터 `crossorigin="anonymous"`로 불러오도록 두 README에 안내했다.
+  - 2026-12-07 비교. 변경 전 0.2.3과 같은 조건에서 Chromium 브라우저 테스트를 실행했다. 다른 출처의 같은 서버가 제공한 400px 이미지 두 장 중 `crossorigin`이 없는 이미지는 캡처 중 추가 요청 없이 원래 주소로 복원됐고, 속성이 있는 이미지는 100px 사본으로 복원됐다. 비교 명령은 `pnpm exec vitest run --project browser -t "copies a CORS-enabled image"`다.
   - 경우:
     - (1) 서버는 CORS를 허락하지만 `<img>`에 `crossorigin`이 없다. Tauri 2의 `asset://` 이미지가 여기에 해당한다. 자산 프로토콜이 `Access-Control-Allow-Origin`을 보내지만, 페이지(`tauri://localhost`)와 출처가 달라 속성 없이는 읽을 수 없다.
     - (2) 서버가 CORS를 허락하지 않는다. 페이지가 픽셀을 읽을 방법이 없다.
@@ -32,12 +42,6 @@
     - 네트워크: 캐시 헤더가 없으면(Tauri 자산과 같은 조건) Chrome과 Safari 모두 25장을 다시 내려받았고, `max-age`가 있으면 둘 다 HTTP 캐시에서 받았다.
     - 따로 나온 것: Chrome에서 지금 방식은 25장을 한 동기 루프로 그려 약 1초짜리 긴 작업 하나가 됐다(장당 37ms). Safari와 갤러리에서는 생기지 않았다.
   - 확인하지 않은 것: 다시 받기가 실제 사용 중(스크롤, 클릭)에 체감되는지, 크기가 다른 사진과 더 많은 이미지에서의 비용, 다른 출처 이미지 응답 가운데 CORS 헤더가 있는 비율과 `<img>`에 `crossorigin`이 붙은 비율의 웹 전체 통계(Web Almanac 2022, 2024, 2025의 Media, Third Parties, Security 장에 없음. HTTP Archive BigQuery로 구할 수 있다). Cloudflare Images와 Supabase Storage의 기본 CORS(시험 주소가 실패함).
-
-- [ ] **릴리스에서 사람이 하는 단계를 npm 승인 하나로 줄이기.** 2026-12-05 등록. 지금은 "Version Packages" PR 머지, npmjs.com 승인, GitHub Release 수동 실행의 세 단계가 사람 몫이고, 마지막 단계를 잊어 0.2.1과 0.2.2의 태그가 늦게 붙거나 빠졌다.
-  - 2026-12-05 구현. `release.yml`은 머지된 PR의 `package.json` 변경에 `version` 줄이 있고 그 버전이 npm에 없으면 stage한다(기능 PR에서 `pnpm run release:version`을 실행하면 버전 PR 없이 릴리스된다). `github-release.yml`은 30분마다, main 푸시 때와 수동으로 실행되어 릴리스가 없는 npm 버전을 npm에 기록된 커밋(`gitHead`)에 태그한다. 그 커밋이 main에 있고 `package.json`이 같은 버전을 가리킬 때만 만들며, workflow 파일이 main과 달라 `GITHUB_TOKEN`으로 태그할 수 없으면 수동 명령을 남기고 다른 버전은 계속 처리한다. 릴리스 스크립트 단위 테스트 12개는 각 검사를 빼면 실패하는 것을 확인했다. 실제 npm과 GitHub 상태로 모의 실행하자 `lastframe@0.2.2`만 `8f86cd9`에 만들 대상으로 나왔고, 지난 PR 4개의 머지 커밋으로 분기 판단을 재현하자 버전 PR은 "이미 npm에 있음", 기능 PR은 stage하지 않음으로 나왔다.
-  - 2026-12-05 관리자가 npmjs.com에서 CI 밖의 게시 경로(게시 권한이 있는 장기 토큰 등)가 없음을 확인했다. 머지 전 기존 GitHub Release 워크플로로 `lastframe@0.2.2`를 `8f86cd9`(npm `gitHead`와 같음)에 태그했다.
-  - 2026-12-06 확인. 머지 뒤 Release 워크플로가 돌아 버전을 바꾸지 않은 PR이라 stage하지 않았고, GitHub Release 예약 실행은 두 번 성공했다. 30분마다 도는 설정이지만 머지 뒤 약 17시간 동안 예약 실행은 두 번뿐이어서, 승인 뒤 태그가 몇 시간 늦게 붙을 수 있다.
-  - 확인하지 않은 것: 실제 stage와 예약 실행의 태그 생성.
 
 ## 2026-12-06 완료한 일
 
