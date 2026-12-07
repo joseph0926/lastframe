@@ -58,6 +58,35 @@ describe('image copies in a real browser', () => {
     expect(frame.imageCopies).toBe(1);
   });
 
+  it('copies a CORS-enabled image only when the app loaded it with crossorigin', async () => {
+    const original = imageUrl('/cors.png');
+    const readable = imageUrl('/cors.png');
+    await startLiveApp(
+      { routes: ['/'] },
+      `<img class="original" src="${original}" ${SIZE}>` +
+        `<img class="readable" crossorigin="anonymous" src="${readable}" ${SIZE}>`,
+    );
+    await imagesLoaded();
+    performance.clearResourceTimings();
+
+    await capture();
+    const [frame] = await readAllFrames();
+    expect(frame.imageCopies).toBe(1);
+    expect(requested(original)).toBe(false);
+    expect(document.querySelector('.original')!.hasAttribute('crossorigin')).toBe(false);
+
+    await reload();
+    await boot({ routes: ['/'] });
+    const shadow = overlayShadow()!;
+    const fromUrl = shadow.querySelector<HTMLImageElement>('.original')!;
+    const fromCopy = shadow.querySelector<HTMLImageElement>('.readable')!;
+    await Promise.all([fromUrl.decode(), fromCopy.decode()]);
+    expect(fromUrl.currentSrc).toBe(original);
+    expect(fromUrl.naturalWidth).toBe(400);
+    expect(fromCopy.currentSrc).toMatch(/^data:image\/jpeg;base64,/);
+    expect(fromCopy.naturalWidth).toBe(100);
+  });
+
   it('paints the copy on the next visit without requesting the original', async () => {
     const cors = imageUrl('/cors.png');
     await startLiveApp(

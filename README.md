@@ -152,9 +152,11 @@ lastframe({
 
 With `images: 'copy'`, each `<img>` in the frame is stored as a small JPEG copy (PNG when it has transparent pixels) at the size it was displayed, drawn from the image already on screen. The frame keeps the original `src` for CSS selectors and displays the copy without requesting the original. If the browser blocks the copy (for example, under an image Content Security Policy) or cannot decode it, Lastframe retries once with the original image sources, including `<picture>` and `srcset`.
 
-- An image the page cannot read keeps its URL, as with `images: 'url'`. That is a cross-origin image served without CORS, or loaded without the `crossorigin` attribute. So is an image that had not finished loading.
+- If the page cannot read a visible image's pixels, Lastframe keeps its original sources and continues capturing the frame. It makes no extra request to copy that image. On the next visit the browser uses the original sources, so the image may be unavailable if the app has yet to open access to it. Images still loading at capture time also keep their sources.
 - Copies only use the room the rest of the frame leaves under `maxBytes`, in document order. Images that do not fit keep their URLs.
 - The frame is painted from the top of the page, unscrolled. When the capture can determine that an image will be outside the visible area, it is stored as a same-size empty placeholder in both modes, so the original is not requested.
+
+To make a cross-origin image readable, load it with `crossorigin="anonymous"` **only if the image server allows your app's origin** through CORS (`Access-Control-Allow-Origin`) and the image is available without cross-origin credentials. For example, a Tauri 2 gallery can set this attribute on its `asset://` thumbnails when it first renders them. The attribute changes the browser's request. If the server denies it, the image can fail to display even on the live page.
 
 ## Privacy and safety
 
