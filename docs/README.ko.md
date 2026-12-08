@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/banner.svg" alt="lastframe" width="720" />
+  <img src="../assets/banner.webp" alt="lastframe" width="720" />
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@ import { createRoot } from 'lastframe/react'; // 'react-dom/client' 대신
 createRoot(document.getElementById('root')!).render(<App />);
 ```
 
-끝입니다. 첫 방문에서 화면을 저장하고, 이후 모든 재방문은 그 화면으로 시작합니다.
+다시 방문했을 때 저장된 화면이 여전히 유효하고 앱이 아직 로딩 중이면 Lastframe이 그 화면을 먼저 보여 줍니다.
 
 ### 실제 내용이 그려질 때까지 기다리기
 
@@ -166,7 +166,7 @@ html = html.replace('<head>', () => `<head><script>${code}</script>`);
 - 복원 시 스크립트, 프레임, 이벤트 핸들러, 링크, 폼 전송 대상, 실행 가능한 URL을 제거합니다. 오버레이는 `inert`, `aria-hidden`이고 포인터 이벤트를 막습니다.
 - `images: 'copy'`이면 가리지 않은 이미지의 픽셀이 저장 화면에 들어가, 화면이 만료(`ttl`)되거나 삭제될 때까지 남습니다. 주소만 저장하려면 `images: 'url'`을 쓰세요. 이미 사본이 든 화면은 그때 버립니다.
 - IndexedDB는 암호화되지 않습니다. 같은 출처 저장소의 다른 데이터와 똑같이 다루세요.
-- 저장 화면은 캐시입니다. 여러 탭이 같은 경로를 보여 주면 마지막으로 캡처한 탭의 화면이 남고, 쓰기에 실패하면 다음 방문이 평소처럼 빈 화면에서 시작할 뿐입니다.
+- 여러 탭이 같은 사용자의 같은 경로를 캡처하면 Lastframe은 가장 최근에 캡처한 화면을 남깁니다. 새 화면을 저장하지 못해도 이전에 저장한 화면이 유효하면 다음 방문에서 다시 보일 수 있습니다.
 
 ## API
 

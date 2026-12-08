@@ -90,41 +90,6 @@ pre {
   text-decoration: none;
 }
 
-.logo {
-  width: 28px;
-  height: 28px;
-  overflow: visible;
-}
-
-.logo-frame {
-  fill: var(--paper);
-  stroke: var(--ink);
-  stroke-width: 2.5;
-}
-
-.logo-ghost-a,
-.logo-ghost-b {
-  fill: none;
-  stroke-width: 2.5;
-  opacity: 0.7;
-}
-
-.logo-ghost-a {
-  stroke: var(--cyan);
-}
-
-.logo-ghost-b {
-  stroke: var(--magenta);
-}
-
-.logo-line {
-  fill: var(--ink);
-}
-
-.logo-line.is-faint {
-  opacity: 0.45;
-}
-
 .site-nav {
   display: flex;
   gap: clamp(0.75rem, 3vw, 1.75rem);

@@ -21,18 +21,6 @@ function formatAge(milliseconds: number): string {
   return `${Math.round(minutes / 60)} h`;
 }
 
-function Logo() {
-  return (
-    <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="7" y="5" width="20" height="20" rx="4" className="logo-ghost-a" />
-      <rect x="5" y="7" width="20" height="20" rx="4" className="logo-ghost-b" />
-      <rect x="6" y="6" width="20" height="20" rx="4" className="logo-frame" />
-      <rect x="10.5" y="10.5" width="11" height="3" rx="1.5" className="logo-line" />
-      <rect x="10.5" y="16" width="7" height="3" rx="1.5" className="logo-line is-faint" />
-    </svg>
-  );
-}
-
 function Timeline({ paintedAt, liveAt }: { paintedAt: number | null; liveAt: number }) {
   const scale = Math.max(liveAt, 1);
   const framePosition = paintedAt === null ? null : Math.min(paintedAt / scale, 1) * 100;
@@ -156,7 +144,9 @@ const STEPS = [
 ];
 
 const VITE_CONFIG = `// vite.config.ts
+import react from '@vitejs/plugin-react';
 import { lastframe } from 'lastframe/vite';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [
@@ -181,7 +171,7 @@ export function App() {
     <>
       <header className="site-header">
         <a className="wordmark" href={BASE}>
-          <Logo />
+          <img src={`${BASE}logo.png`} alt="" width="28" height="28" />
           lastframe
         </a>
         <nav className="site-nav" aria-label="Project">

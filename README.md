@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/banner.svg" alt="lastframe" width="720" />
+  <img src="./assets/banner.webp" alt="lastframe" width="720" />
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ import { createRoot } from 'lastframe/react'; // instead of 'react-dom/client'
 createRoot(document.getElementById('root')!).render(<App />);
 ```
 
-That's it. The first visit records a frame; every revisit opens on it.
+On a revisit, Lastframe shows a saved frame if it is still valid and the app is still loading.
 
 ### Wait for real content
 
@@ -185,7 +185,7 @@ A frame is a copy of what was on screen. Decide what is allowed to be copied.
 - The overlay is sanitized on restore: scripts, frames, event handlers, links, form targets, and executable URLs are removed. It is marked `inert` and `aria-hidden`, and it swallows pointer events.
 - With `images: 'copy'`, the pixels of unmasked images are stored in the frame and kept until the frame expires (`ttl`) or is deleted. Use `images: 'url'` to store only URLs; frames that already hold copies are then discarded.
 - IndexedDB is not encrypted. Treat frames like anything else in same-origin storage.
-- Frames are a cache. When several tabs show the same route, the tab that captures last wins, and a failed write only means the next visit starts cold.
+- When several tabs capture the same route for the same user, Lastframe keeps the newest capture. If saving a new frame fails, an earlier valid frame can still appear on the next visit.
 
 ## API
 
