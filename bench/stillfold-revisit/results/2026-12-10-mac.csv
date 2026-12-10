@@ -1,0 +1,51 @@
+condition,variant,launch,preview_seen_ms,preview_category,preview_contains_target,first_row_pixels_ms,live_grid_loaded_hittable_ms,lost_row_samples,pixel_samples,requested_click_ms,sent_click_ms,correct_detail_open_ms
+warm,off,warm-1,,,,3118,2383,0,53,,,
+warm,on,warm-1,422,모든 항목,True,410,4011,0,54,,,
+warm,on,warm-2,422,모든 항목,True,448,4018,0,53,,,
+warm,off,warm-2,,,,2861,2170,0,56,,,
+warm,off,warm-3,,,,3225,2234,0,58,,,
+warm,on,warm-3,426,모든 항목,True,460,3862,0,58,,,
+warm,on,warm-4,395,모든 항목,True,437,4005,0,53,,,
+warm,off,warm-4,,,,3392,2224,0,57,,,
+warm,off,warm-5,,,,2513,2060,0,52,,,
+warm,on,warm-5,454,모든 항목,True,490,4030,0,53,,,
+warm,on,warm-6,440,모든 항목,True,471,3855,0,58,,,
+warm,off,warm-6,,,,3624,2345,0,55,,,
+warm,off,warm-7,,,,3345,2127,0,56,,,
+warm,on,warm-7,691,모든 항목,True,721,4330,0,49,,,
+cold,on,cold-1,,,,2793,2071,0,60,,,
+cold,off,cold-1,,,,3272,2321,0,61,,,
+cold,off,cold-2,,,,3422,2266,0,59,,,
+cold,on,cold-2,,,,2884,2890,0,55,,,
+cold,on,cold-3,,,,2813,2087,0,66,,,
+cold,off,cold-3,,,,3011,2020,0,63,,,
+click,off,click-1,,,,,2039,,0,1500,1565,
+click,on,click-1,416,모든 항목,True,,3280,,0,1500,1562,
+click,on,click-2,407,모든 항목,True,,3524,,0,2500,2612,
+click,off,click-2,,,,,2029,,0,2500,2613,3043
+click,off,click-3,,,,,2568,,0,3200,3267,3434
+click,on,click-3,427,모든 항목,True,,3329,,0,3200,3280,
+click,on,click-4,408,모든 항목,True,,3392,,0,4200,4398,4511
+click,off,click-4,,,,,2053,,0,4200,4395,4530
+click,off,click-5,,,,,2025,,0,2500,2615,3035
+click,on,click-5,421,모든 항목,True,,3413,,0,2500,2610,
+click,on,click-6,408,모든 항목,True,,3369,,0,4200,4399,4509
+click,off,click-6,,,,,2041,,0,4200,4386,4499
+click,off,click-7,,,,,2445,,0,3200,3281,3435
+click,on,click-7,429,모든 항목,True,,3416,,0,3200,3277,
+click,on,click-8,388,모든 항목,True,,3338,,0,1500,1569,
+click,off,click-8,,,,,2041,,0,1500,1563,
+click,off,click-9,,,,,2005,,0,3200,3267,3388
+click,on,click-9,430,모든 항목,True,,3261,,0,3200,3279,3397
+click,on,click-10,405,모든 항목,True,,3406,,0,1500,1559,
+click,off,click-10,,,,,2030,,0,1500,1564,
+click,off,click-11,,,,,2107,,0,4200,4399,4539
+click,on,click-11,419,모든 항목,True,,3438,,0,4200,4398,4522
+click,on,click-12,433,모든 항목,True,,3243,,0,2500,2611,
+click,off,click-12,,,,,2126,,0,2500,2617,3094
+favorite,on,favorite-1,455,즐겨찾기,False,3946,3917,0,55,,,
+favorite,on,favorite-2,450,즐겨찾기,False,3833,3800,0,56,,,
+favorite,on,favorite-3,406,즐겨찾기,False,3722,3633,0,56,,,
+deep,on,deep-1,427,모든 항목,False,3992,3959,0,52,,,
+deep,on,deep-2,460,모든 항목,False,4163,4125,0,52,,,
+deep,on,deep-3,451,모든 항목,False,3934,3961,0,53,,,
