@@ -51,6 +51,7 @@ export async function boot(policyInput: unknown): Promise<void> {
   if (!policy || channel.status !== 'pending') return;
 
   const route = currentRoute();
+  if (route === null) return;
   const rule = matchRoute(policy, route);
   if (!rule) return;
 

@@ -148,6 +148,21 @@ lastframe({
 });
 ```
 
+### Screens the URL does not name
+
+Frames are keyed by the pathname. If your app switches screens without changing the URL, as a desktop app with one address does, a frame captured on one screen would be painted over another. Set `window.__LASTFRAME_ROUTE__` to tell Lastframe which screen is showing:
+
+```ts
+// This app always opens on the full library, so only that screen is stored.
+window.__LASTFRAME_ROUTE__ = () => (place === 'library' && query === '' ? '/' : null);
+```
+
+- The value is a path that starts with `/`, or a function that returns one. It replaces the pathname both when a frame is captured and when one is painted, and it is matched against `routes` like any pathname. A function is called each time.
+- `null` means the current screen is neither stored nor shown, and the frame already in storage stays as it is. Any other answer, and a function that throws, is treated the same way and logged in development. Once the value is set, Lastframe never falls back to the URL.
+- Return a path only while the app shows what it will open with next time: every state that resets on launch, such as a filter, a search, or a list scrolled away from its start, is at its default.
+- The boot script runs before your app. It only sees a value that an earlier script has set, and otherwise looks up the pathname. So name the opening screen with its pathname, as above, unless you set the value before the boot script.
+- Change `version` in the release that starts using it. Frames captured before may show another screen.
+
 ### Images
 
 With `images: 'copy'`, each `<img>` in the frame is stored as a small JPEG copy (PNG when it has transparent pixels) at the size it was displayed, drawn from the image already on screen. The frame keeps the original `src` for CSS selectors and displays the copy without requesting the original. If the browser blocks the copy (for example, under an image Content Security Policy) or cannot decode it, Lastframe retries once with the original image sources, including `<picture>` and `srcset`.

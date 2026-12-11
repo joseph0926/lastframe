@@ -70,7 +70,7 @@ Lastframe is the successor of FirstTx Prepaint (last release `@firsttx/prepaint@
 
 5. Replace globals, if you used them.
 
-   - `window.__FIRSTTX_ROUTE_KEY__` becomes `window.__LASTFRAME_ROUTE__`.
+   - `window.__FIRSTTX_ROUTE_KEY__` becomes `window.__LASTFRAME_ROUTE__`. An answer that is not a path starting with `/` means no frame is stored or shown; see [Screens the URL does not name](../README.md#screens-the-url-does-not-name).
    - `window.__FIRSTTX_SENSITIVE_SELECTORS__` becomes the `mask` option.
 
 6. Expect one cold start per route after upgrading. Frames live in a new database, so each route needs one visit to record a frame.

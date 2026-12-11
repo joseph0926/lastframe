@@ -149,9 +149,10 @@ function prepareRoot(
  * cannot see, such as `location.assign()`.
  *
  * Resolves to `null` when the page is not eligible: the app has not called
- * `ready()`, the route is not in the policy, or the frame is too large. It also
- * resolves to `null` when another tab has meanwhile stored a newer frame of the
- * same route, which is kept, cleared the frames, or changed the scope.
+ * `ready()`, the route is not in the policy, `window.__LASTFRAME_ROUTE__` gives no
+ * route, or the frame is too large. It also resolves to `null` when another tab
+ * has meanwhile stored a newer frame of the same route, which is kept, cleared the
+ * frames, or changed the scope.
  */
 export function capture(): Promise<CapturedFrame | null> {
   return captureFrame(false);
@@ -172,6 +173,7 @@ async function captureFrame(gradual: boolean): Promise<CapturedFrame | null> {
   if (channel.status !== 'live' || !policy) return null;
 
   const route = currentRoute();
+  if (route === null) return null;
   const rule = matchRoute(policy, route);
   if (!rule) return null;
 
