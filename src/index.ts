@@ -1,3 +1,4 @@
+import './route-override';
 import { clearImageCopies } from './images';
 import { getChannel, type LastframeStatus } from './channel';
 import { openDB, clearFrameStore } from './storage';

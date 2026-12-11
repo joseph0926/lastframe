@@ -9,7 +9,9 @@ import {
   putRawFrame,
   readAllFrames,
   renderApp,
+  setRouteOverride,
   startLiveApp,
+  unusableRouteOverrides,
 } from './helpers';
 
 describe('capture', () => {
@@ -159,6 +161,55 @@ describe('capture', () => {
   });
 });
 
+describe('window.__LASTFRAME_ROUTE__', () => {
+  it('names the route when the URL does not', async () => {
+    window.__LASTFRAME_ROUTE__ = () => '/library';
+    await startLiveApp({ routes: ['/library'] }, '<main>Library</main>');
+
+    expect(await capture()).toMatchObject({ route: '/library' });
+    expect(await readAllFrames()).toMatchObject([{ key: '|/library' }]);
+  });
+
+  it('keeps the stored frame while the app answers null for another screen', async () => {
+    let place = 'all';
+    window.__LASTFRAME_ROUTE__ = () => (place === 'all' ? '/' : null);
+    await startLiveApp({ routes: ['/'] }, '<main>All photos</main>');
+    await capture();
+
+    place = 'favorites';
+    renderApp('<main>Favorites</main>');
+
+    expect(await capture()).toBeNull();
+    const [frame] = await readAllFrames();
+    expect(frame.html).toContain('All photos');
+  });
+
+  it.each(unusableRouteOverrides)(
+    'stores nothing when it %s, instead of falling back to the URL',
+    async (_description, override) => {
+      setRouteOverride(override);
+      await startLiveApp({ routes: ['/'] }, '<main>Favorites</main>');
+
+      expect(await capture()).toBeNull();
+      expect(await readAllFrames()).toEqual([]);
+    },
+  );
+
+  it('warns in development about an unusable answer, but not about null', async () => {
+    (globalThis as { __LASTFRAME_DEV__?: boolean }).__LASTFRAME_DEV__ = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await startLiveApp({ routes: ['/'] }, '<main>Favorites</main>');
+
+    window.__LASTFRAME_ROUTE__ = () => null;
+    await capture();
+    expect(warn).not.toHaveBeenCalled();
+
+    window.__LASTFRAME_ROUTE__ = () => 'favorites';
+    await capture();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"favorites"'));
+  });
+});
+
 describe('automatic capture', () => {
   it('captures when the page becomes hidden', async () => {
     await startLiveApp({ routes: ['/'] }, '<main>Inbox</main>');
@@ -169,6 +220,22 @@ describe('automatic capture', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 
     await expect(captured).resolves.toMatchObject({ route: '/' });
+  });
+
+  it('does not capture on hide while window.__LASTFRAME_ROUTE__ answers null', async () => {
+    await startLiveApp({ routes: ['/'] }, '<main>Favorites</main>');
+    const listener = vi.fn();
+    onCapture(listener);
+    window.__LASTFRAME_ROUTE__ = () => null;
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    // A capture the hide had started would be written, and reported, before this one.
+    delete window.__LASTFRAME_ROUTE__;
+    await capture();
+
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('captures on pagehide', async () => {

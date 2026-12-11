@@ -5,7 +5,15 @@ import { getChannel } from '../src/channel';
 import type { LastframePolicy } from '../src/policy';
 import { getRestoredFrame, ready } from '../src/ready';
 import { setScope } from '../src/scope';
-import { navigate, overlayShadow, putRawFrame, reload, startLiveApp } from './helpers';
+import {
+  navigate,
+  overlayShadow,
+  putRawFrame,
+  reload,
+  setRouteOverride,
+  startLiveApp,
+  unusableRouteOverrides,
+} from './helpers';
 
 /** First visit captures a frame; the returned page state is the revisit before boot. */
 async function visitThenReload(policy: LastframePolicy, html: string): Promise<void> {
@@ -63,6 +71,28 @@ describe('boot on a revisit', () => {
     expect(overlayShadow()).toBeNull();
     expect(getChannel().status).toBe('pending');
   });
+
+  it('paints the frame of the route window.__LASTFRAME_ROUTE__ names', async () => {
+    window.__LASTFRAME_ROUTE__ = '/library';
+    await visitThenReload({ routes: ['/library'] }, '<main>Library</main>');
+
+    await boot({ routes: ['/library'] });
+
+    expect(overlayShadow()?.querySelector('main')?.textContent).toBe('Library');
+  });
+
+  it.each(unusableRouteOverrides)(
+    'paints nothing when window.__LASTFRAME_ROUTE__ %s, though the URL has a frame',
+    async (_description, override) => {
+      await visitThenReload({ routes: ['/'] }, '<main>Inbox</main>');
+      setRouteOverride(override);
+
+      await boot({ routes: ['/'] });
+
+      expect(overlayShadow()).toBeNull();
+      expect(getChannel().status).toBe('pending');
+    },
+  );
 
   it('does nothing without a policy', async () => {
     await boot(undefined);

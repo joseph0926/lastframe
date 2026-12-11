@@ -1,3 +1,4 @@
+import { warn } from './log';
 import { normalizePathname, type ResolvedPolicy, type ResolvedRoute } from './policy';
 
 export type FrameStyle = { type: 'inline'; css: string } | { type: 'external'; href: string };
@@ -39,12 +40,35 @@ export function frameKey(scope: string | null, route: string): string {
   return `${scope ?? ''}|${route}`;
 }
 
-export function currentRoute(): string {
+/**
+ * Once the app sets `window.__LASTFRAME_ROUTE__`, only its answer counts. Falling
+ * back to the URL would store, or show, a frame under a route the app did not name.
+ */
+function overriddenRoute(
+  override: Exclude<Window['__LASTFRAME_ROUTE__'], undefined>,
+): string | null {
+  // The declared type is what apps should give, not what a page is sure to hold.
+  let value: unknown;
   try {
-    const override = window.__LASTFRAME_ROUTE__;
-    const value = typeof override === 'function' ? override() : override;
-    if (typeof value === 'string' && value.startsWith('/')) return normalizePathname(value);
-  } catch {}
+    value = typeof override === 'function' ? override() : override;
+  } catch (error) {
+    warn('window.__LASTFRAME_ROUTE__ threw, so no frame is stored or shown', error);
+    return null;
+  }
+  if (typeof value === 'string' && value.startsWith('/')) return normalizePathname(value);
+  if (value !== null) {
+    const got = typeof value === 'string' ? JSON.stringify(value) : typeof value;
+    warn(
+      `window.__LASTFRAME_ROUTE__ gave ${got}, so no frame is stored or shown. Give a path that starts with "/", or null.`,
+    );
+  }
+  return null;
+}
+
+/** The route of the screen on this page, or `null` when the app says there is none to store or show. */
+export function currentRoute(): string | null {
+  const override = window.__LASTFRAME_ROUTE__;
+  if (override !== undefined) return overriddenRoute(override);
   try {
     const pathname = window.location.pathname;
     if (pathname) return normalizePathname(pathname);

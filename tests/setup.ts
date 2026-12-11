@@ -20,4 +20,5 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   delete (globalThis as { __LASTFRAME_DEV__?: boolean }).__LASTFRAME_DEV__;
+  delete window.__LASTFRAME_ROUTE__;
 });

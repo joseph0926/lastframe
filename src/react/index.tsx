@@ -1,6 +1,7 @@
 import { createContext, createElement, useContext, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot as createReactRoot, type Root, type RootOptions } from 'react-dom/client';
 import { ready } from '../ready';
+import '../route-override';
 
 export interface LastframeRootOptions extends RootOptions {
   /** Cross-fade from the frame to the live UI with the View Transitions API. Default: `true`. */

@@ -95,3 +95,26 @@ export function overlayShadow(): ShadowRoot | null {
 export function flushIdle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+/**
+ * Values of `window.__LASTFRAME_ROUTE__` that name no route. Typed loosely
+ * because most of them are mistakes the declared type would reject.
+ */
+export const unusableRouteOverrides: Array<[description: string, override: unknown]> = [
+  ['is null', null],
+  ['returns null', () => null],
+  ['is a path without a leading slash', 'favorites'],
+  ['returns a path without a leading slash', () => 'favorites'],
+  ['returns a number', () => 42],
+  ['returns nothing', () => undefined],
+  [
+    'throws',
+    () => {
+      throw new Error('app state is not ready');
+    },
+  ],
+];
+
+export function setRouteOverride(override: unknown): void {
+  (window as { __LASTFRAME_ROUTE__?: unknown }).__LASTFRAME_ROUTE__ = override;
+}
