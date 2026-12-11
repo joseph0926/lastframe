@@ -89,7 +89,7 @@ The active `main protection` ruleset protects the default branch:
 2. To release with a pull request, the maintainer runs `pnpm run release:version` in it, which bumps the version and writes `CHANGELOG.md`
 3. When a pull request that changes the version merges, CI stages that version on npm with `npm stage publish` through trusted publishing
 4. Maintainer approves the staged version on npmjs.com with 2FA
-5. The "GitHub Release" workflow tags the commit npm recorded for the version and creates the release
+5. Right after approving, the maintainer runs the "GitHub Release" workflow by hand (`gh workflow run github-release.yml --ref main`). It tags the commit npm recorded for the version and creates the release. The workflow also runs on a schedule, but GitHub can delay scheduled runs by hours, so do not wait for it
 
 Changesets that merge without a version bump collect in a "Version Packages" PR; merging it releases them the same way.
 
