@@ -1,0 +1,68 @@
+name: Wait for npm approval
+
+# npm sends no event when a maintainer approves a staged version, and GitHub may
+# delay the scheduled "GitHub Release" run by hours. The Release workflow starts
+# this workflow after staging a version; it watches npm and starts "GitHub
+# Release" once the version is public. It is a separate workflow so the wait
+# does not hold the Release workflow's concurrency group for hours.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Staged lastframe version to wait for
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wait-for-npm-approval-${{ inputs.version }}
+  cancel-in-progress: true
+
+jobs:
+  wait:
+    name: Start GitHub Release after approval
+    runs-on: ubuntu-latest
+    # GitHub-hosted jobs stop after 6 hours; the wait below ends first.
+    timeout-minutes: 350
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for the version to be approved on npm
+        id: wait
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Not a version: ${VERSION}" >&2
+            exit 1
+          fi
+
+          spec="lastframe@${VERSION}"
+          deadline=$(( SECONDS + 340 * 60 ))
+
+          while (( SECONDS < deadline )); do
+            # Fails with E404 until the version is public; other failures are
+            # retried the same way.
+            if git_head="$(npm view "$spec" gitHead --json --prefer-online 2> /dev/null)" &&
+              [[ "$(jq -r '.' <<< "$git_head")" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "approved=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 120
+          done
+
+          echo "approved=false" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ${spec} was not approved within 5.5 hours"
+            echo
+            echo "After approving it, run \`gh workflow run github-release.yml --ref main\`."
+            echo "The scheduled **GitHub Release** run also tags it, but GitHub may delay it by hours."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the GitHub Release workflow
+        if: steps.wait.outputs.approved == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run github-release.yml --repo "$GITHUB_REPOSITORY" --ref main

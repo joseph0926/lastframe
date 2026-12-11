@@ -100,6 +100,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      staged: ${{ steps.stage.outputs.staged }}
+      version: ${{ steps.stage.outputs.version }}
     steps:
       - name: Checkout verified revision
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -135,9 +138,10 @@ jobs:
         run: pnpm run build
 
       # The trusted publisher only allows `npm stage publish`. The staged version
-      # goes live after a maintainer approves it on npmjs.com with 2FA; the
-      # "GitHub Release" workflow then tags the commit npm recorded for it.
+      # goes live after a maintainer approves it with 2FA; the "GitHub Release"
+      # workflow then tags the commit npm recorded for it.
       - name: Stage package for approval
+        id: stage
         env:
           NPM_CONFIG_PROVENANCE: 'true'
         run: |
@@ -152,8 +156,36 @@ jobs:
           npm stage publish --access public --ignore-scripts
 
           {
+            echo "staged=true"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
             echo "### ${name}@${version} is staged"
             echo
-            echo "Approve it in the Staged Packages tab on npmjs.com (2FA required)."
-            echo "The **GitHub Release** workflow tags it within about 30 minutes of approval."
+            echo "Approve it with \`pnpm run release:approve\` (2FA required), which starts the"
+            echo "**GitHub Release** workflow as soon as npm shows the version. Approving on"
+            echo "npmjs.com also works: the **Wait for npm approval** workflow starts it if the"
+            echo "approval comes within about 5.5 hours."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The wait for approval runs in its own workflow so it does not hold this
+  # workflow's concurrency group for hours. A GITHUB_TOKEN workflow_dispatch
+  # still creates a run, unlike other events the token triggers.
+  wait-for-approval:
+    name: Start waiting for npm approval
+    needs: publish
+    if: needs.publish.outputs.staged == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Wait for npm approval workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          gh workflow run wait-for-npm-approval.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            -f version="$VERSION"

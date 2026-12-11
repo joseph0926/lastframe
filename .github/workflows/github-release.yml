@@ -2,10 +2,11 @@ name: GitHub Release
 
 # Creates the `lastframe@<version>` tag and release for every version on npm
 # that has none, at the commit npm recorded for it (`gitHead`). A staged version
-# appears on npm only after a maintainer approves it on npmjs.com, and npm sends
-# no event for that, so the schedule picks it up. GitHub may delay scheduled runs
-# and turns them off after 60 days without activity in the repository; run this
-# workflow by hand in either case.
+# appears on npm only after a maintainer approves it, and npm sends no event for
+# that. `pnpm run release:approve` and wait-for-npm-approval.yml start this
+# workflow once npm shows the version. The schedule is the fallback: GitHub may
+# delay scheduled runs by hours and turns them off after 60 days without activity
+# in the repository; run this workflow by hand in either case.
 on:
   schedule:
     - cron: '23,53 * * * *'
