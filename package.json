@@ -63,6 +63,7 @@
     "demo": "pnpm run build && vite --config demo/vite.config.ts",
     "demo:build": "pnpm run build && vite build --config demo/vite.config.ts",
     "demo:preview": "vite preview --config demo/vite.config.ts",
+    "release:approve": "node .github/scripts/approve-staged-release.cjs",
     "release:version": "changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile",
     "prepare": "husky"
   },
