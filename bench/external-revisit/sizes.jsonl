@@ -1,0 +1,15 @@
+{"name":"books","mode":"default","stored":false,"records":0}
+{"name":"books","mode":"url","stored":false,"records":0}
+{"name":"books","mode":"noStyles","stored":true,"bytes":68402,"html":67907,"styles":2,"fonts":2,"shell":485,"separators":6,"images":6,"styleBytes":[],"iconLines":0,"icons":0,"external":0}
+{"name":"books","mode":"base","stored":true,"bytes":1121243,"html":55823,"styles":1064553,"fonts":376,"shell":485,"separators":6,"images":0,"styleBytes":[252,1038293,16649,1416,2550,5386],"iconLines":7467,"icons":397770,"external":1}
+{"name":"books","mode":"raised","stored":true,"bytes":1133327,"html":67907,"styles":1064553,"fonts":376,"shell":485,"separators":6,"images":6,"styleBytes":[252,1038293,16649,1416,2550,5386],"iconLines":7467,"icons":397770,"external":1}
+{"name":"it","mode":"default","stored":true,"bytes":405706,"html":308469,"styles":96648,"fonts":2,"shell":581,"separators":6,"images":0,"styleBytes":[287,11933,461,22788,1192,3717,5127,486,385,11791,38469],"iconLines":0,"icons":0,"external":0}
+{"name":"it","mode":"url","stored":true,"bytes":405706,"html":308469,"styles":96648,"fonts":2,"shell":581,"separators":6,"images":0,"styleBytes":[287,11933,461,22788,1192,3717,5127,486,385,11791,38469],"iconLines":0,"icons":0,"external":0}
+{"name":"it","mode":"noStyles","stored":true,"bytes":309060,"html":308469,"styles":2,"fonts":2,"shell":581,"separators":6,"images":0,"styleBytes":[],"iconLines":0,"icons":0,"external":0}
+{"name":"it","mode":"base","stored":true,"bytes":405706,"html":308469,"styles":96648,"fonts":2,"shell":581,"separators":6,"images":0,"styleBytes":[287,11933,461,22788,1192,3717,5127,486,385,11791,38469],"iconLines":0,"icons":0,"external":0}
+{"name":"it","mode":"raised","stored":true,"bytes":405706,"html":308469,"styles":96648,"fonts":2,"shell":581,"separators":6,"images":0,"styleBytes":[287,11933,461,22788,1192,3717,5127,486,385,11791,38469],"iconLines":0,"icons":0,"external":0}
+{"name":"memos","mode":"default","stored":true,"bytes":333290,"html":113377,"styles":218320,"fonts":843,"shell":744,"separators":6,"images":0,"styleBytes":[213427,4890],"iconLines":0,"icons":0,"external":0}
+{"name":"memos","mode":"url","stored":true,"bytes":333290,"html":113377,"styles":218320,"fonts":843,"shell":744,"separators":6,"images":0,"styleBytes":[213427,4890],"iconLines":0,"icons":0,"external":0}
+{"name":"memos","mode":"noStyles","stored":true,"bytes":114131,"html":113377,"styles":2,"fonts":2,"shell":744,"separators":6,"images":0,"styleBytes":[],"iconLines":0,"icons":0,"external":0}
+{"name":"memos","mode":"base","stored":true,"bytes":333290,"html":113377,"styles":218320,"fonts":843,"shell":744,"separators":6,"images":0,"styleBytes":[213427,4890],"iconLines":0,"icons":0,"external":0}
+{"name":"memos","mode":"raised","stored":true,"bytes":333290,"html":113377,"styles":218320,"fonts":843,"shell":744,"separators":6,"images":0,"styleBytes":[213427,4890],"iconLines":0,"icons":0,"external":0}
