@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <b>Your app's last frame, painted before your JavaScript arrives.</b><br />
-  Instant revisits for client-rendered apps. No SSR, no framework migration.
+  <b>Show a saved preview while your app loads on a return visit.</b><br />
+  For client-rendered apps. No server rendering or framework migration required.
 </p>
 
 <p align="center">
@@ -20,17 +20,17 @@
 
 ---
 
-A client-rendered app shows nothing useful until its bundle has downloaded, parsed, and rendered. On a phone or a slow network that is seconds of blank screen, on every visit, even for an app the user opens twenty times a day.
+**Maintenance status.** We maintain existing features and fix bugs reported in real use. New feature development is paused. If you have a [use case](https://github.com/joseph0926/lastframe/issues/new?template=feature.yml), tell us what your users are trying to do.
 
-Lastframe remembers what each page looked like when the user left and paints it again on the next visit, before your bundle has even arrived. When your app is ready, the frame cross-fades into the live UI.
+Lastframe saves a copy of a page in the browser. When the browser loads that page again, Lastframe can show the copy while your app starts underneath. This gives users a head start on reading. **Clicks on the preview are lost.** The app takes input once the preview is gone. See [when to use it](#when-to-use-it) before enabling a route.
 
 <p align="center">
-  <img src="./assets/revisit.svg" alt="Without Lastframe the screen is blank until the bundle loads. With Lastframe the last frame appears almost immediately." width="760" />
+  <img src="./assets/revisit.svg" alt="A saved preview fills the blank screen while the app loads, then gives way to the live screen." width="760" />
 </p>
 
-- **Framework-agnostic core** with a drop-in React `createRoot`, and a one-line `ready()` for Vue, Svelte, Solid, or plain DOM
+- **Framework support** through React's `createRoot` wrapper or a `ready()` call in Vue, Svelte, Solid, or plain DOM
 - **Tiny boot path**: a self-contained script of about 4 KB gzipped reads one IndexedDB record and paints
-- **Safe by construction**: the frame is an inert, sanitized overlay outside your app's container, so your app renders into an untouched element and nothing in the frame can be clicked
+- **Separate preview** rendered in a sanitized, inert overlay outside your app's container
 - **Privacy controls**: mask content into a skeleton before it is stored, exclude elements, scope frames per user, and clear them on sign-out
 - **Vite 7 and 8** plugin, plus a bundler-agnostic build helper
 
@@ -64,11 +64,11 @@ import { createRoot } from 'lastframe/react'; // instead of 'react-dom/client'
 createRoot(document.getElementById('root')!).render(<App />);
 ```
 
-On a revisit, Lastframe shows a saved frame if it is still valid and the app is still loading.
+By default, Lastframe removes the preview and starts automatic capture when React first updates the page. These two steps work best when that first render already contains useful content. If it shows a spinner or an empty list, Lastframe can remove the preview too soon and save the loading state for next time.
 
 ### Wait for real content
 
-If your first render is a loading state, removing the frame on the first commit would show the user a spinner after they already saw their content. Hold the frame until the data is on screen:
+If the content arrives later, set `waitForReady` on the root and call `useFrameReady` on each screen that can restore a preview.
 
 ```tsx
 import { createRoot, useFrameReady } from 'lastframe/react';
@@ -82,7 +82,7 @@ function Inbox() {
 }
 ```
 
-The ready condition should be "my local or cached data is rendered", not "the server answered". The policy's `timeout` (10 s by default) removes the frame even if `ready` never comes.
+Signal readiness as soon as the user can use the live content, including cached data. Handle empty and error screens too. If no screen signals readiness, the preview can cover the app until `timeout` expires (10 seconds by default).
 
 ### Other frameworks
 
@@ -115,7 +115,7 @@ html = html.replace('<head>', () => `<head><script>${code}</script>`);
 
 ## How it works
 
-1. **Capture.** After `ready()`, Lastframe serializes your app root, the CSS that styles it, and the look of `<html>` and `<body>`, once while the page is idle and again whenever it is hidden or closed. Frames are stored in IndexedDB, keyed by route.
+1. **Capture.** After `ready()`, Lastframe serializes your app root, its CSS, and the look of `<html>` and `<body>` when the page is idle. It also tries to save when the page is hidden or closed. The browser may close the page before the write finishes. Frames are stored in IndexedDB, keyed by route.
 2. **Paint.** On the next visit, the boot script runs before your bundle, reads the frame for the current route, sanitizes it, and paints it in a fixed overlay inside a shadow root. Your app's container is never touched.
 3. **Hand off.** Your app renders underneath. `ready()` removes the overlay in the same frame the live UI appears, with a View Transition cross-fade where supported. Captured CSS keeps working inside the shadow root because selectors for `:root`, `html`, and `body` are rewritten to target stand-in elements.
 
@@ -149,6 +149,8 @@ lastframe({
 ```
 
 ### Screens the URL does not name
+
+Lastframe ignores the query string and hash by default. For example, `/#/` and `/#/orders/578` both use `/`. In our react-admin test, opening an order directly showed the saved dashboard for 10 seconds because only the dashboard signaled readiness. For hash routing, set `window.__LASTFRAME_ROUTE__` **before the boot script** to distinguish screens or return `null` for screens to skip.
 
 Frames are keyed by the pathname. If your app switches screens without changing the URL, as a desktop app with one address does, a frame captured on one screen would be painted over another. Set `window.__LASTFRAME_ROUTE__` to tell Lastframe which screen is showing:
 
@@ -231,13 +233,11 @@ A frame is a copy of what was on screen. Decide what is allowed to be copied.
 
 ## When to use it
 
-| Good fit                                                      | Reach for something else                                    |
-| ------------------------------------------------------------- | ----------------------------------------------------------- |
-| Dashboards, admin panels, CRMs, and tools people reopen daily | First visits and SEO: server rendering or static generation |
-| Client-rendered apps where SSR is not an option               | Screens that must never show stale data, even briefly       |
-| Slow devices and networks                                     | Pages that are rarely revisited                             |
+Consider a frequently reopened page where people read first and can safely see older content, such as a reference list. Skip pages where people click immediately or need current data. Lastframe restores a preview on a new document load. It does not replay previews during navigation within a running single-page app.
 
-Compared with alternatives: a build-time skeleton has no real content, a service worker app shell has no per-user state, and bfcache only covers back and forward navigation. Lastframe shows the actual last screen, which is why it comes with masking and scoping.
+In [automated Chromium tests of Memos and the react-admin demo](./bench/default-install/README.md) (in Korean), both apps loaded data after the first render. The two-step React setup alone gave no consistent benefit. With a readiness signal, the target appeared 45–442 ms earlier across the four test conditions (median paired differences). The live controls became usable 7–28 ms later.
+
+When the test clicked 250 ms after the target appeared, the preview blocked 21 of 28 clicks. On a throttled connection, waiting one second instead let the test open the correct item sooner in all 14 pairs. These delays were test inputs. Check the first click and time to complete a task in your own app. In [earlier tests](./bench/external-revisit/README.md) on a throttled connection, the gap between seeing and being able to click an item was about 0.3 seconds in Memos and 0.8 seconds in Vaultisse.
 
 ## Browser support
 
